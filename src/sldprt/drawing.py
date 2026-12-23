@@ -626,19 +626,30 @@ NOM_VUE = re.compile(r"@(Drawing View\d+)$")
 SANS_CORPS = 0xFFFFFFFF
 
 
-def _aretes(vb: bytes) -> list[tuple[str | None, str, list]]:
+def _vue_nommee(nom: str, vues) -> str | None:
+    """The view a ``VBLists`` name belongs to (``cube-1@Drawing View1``): one
+    of the names read in ``Definition``, whatever its language, or an
+    English one."""
+    fin = nom.rpartition("@")[2]
+    if fin in vues:
+        return fin
+    m = NOM_VUE.search(nom)
+    return m.group(1) if m else None
+
+
+def _aretes(vb: bytes, vues=()) -> list[tuple[str | None, str, list]]:
     """``[(view name or None, raw name, [(offset, body, kind, 3D points)…])…]``.
 
     Edges precede the name they belong to (``cube-1@Drawing View1``) in
     the stream; a name that is not a view's (a section's, a component's)
-    gives ``None``.
+    gives ``None``. ``vues``: the view names of ``Definition``
+    (:func:`_vue_nommee`).
     """
     noms = []
     for m in re.finditer(re.escape(UTF16), vb):
         lu = _cstring(vb, m.start())
         if lu and "@" in lu[0] and lu[0].isprintable():
-            vue = NOM_VUE.search(lu[0])
-            noms.append((m.start(), vue.group(1) if vue else None, lu[0]))
+            noms.append((m.start(), _vue_nommee(lu[0], vues), lu[0]))
     # Kind 0 only in a file that has no edge of the current kinds: in one
     # that has, it also matches bytes that are not an edge.
     for genres, depuis in (((ARETE, SILHOUETTE, ARETE_301, ARETE_311, ARETE_323), 0),
@@ -823,10 +834,10 @@ def _decouper(q: list, cercle: tuple[float, float, float]) -> list[list]:
 GROUPE_ASSEMBLAGE = re.compile(r"^.+?-\d+@([^/@]+)(?:/|$)")
 
 
-def _assemblage_de(brut: str) -> str | None:
+def _assemblage_de(brut: str, vues=()) -> str | None:
     """The assembly a view shows, from the name of its first group."""
     m = GROUPE_ASSEMBLAGE.match(brut)
-    if not m or NOM_VUE.search(brut) or "-SectionAssembly-" in m.group(1):
+    if not m or _vue_nommee(brut, vues) or "-SectionAssembly-" in m.group(1):
         return None
     return m.group(1).lower()
 
@@ -879,7 +890,7 @@ SECTION_ASSEMBLAGE = re.compile(r"^.*?-SectionAssembly-\d+/")
 #: The path of a part, which opens its mesh in ``VBLists``.
 CHEMIN_PIECE = re.compile(r"\.sldprt$", re.I)
 #: A view's name preceded by its part's: ``cube-1@Drawing View1``.
-PIECE_VUE = re.compile(r"^(.*)-\d+@(Drawing View\d+)$")
+PIECE_VUE = re.compile(r"^(.*)-\d+@[^@]+$")
 
 
 def _faces_maillage(vb: bytes, debut: int, fin: int) -> list[tuple]:
@@ -1090,7 +1101,27 @@ def _cacher(vue: Vue, brutes: list) -> None:
     vue.aretes = [a for a in vue.aretes if id(a) not in retirees] + gardees
 
 
-def _ordre_definition(defn: bytes, feuilles: list[str]) -> list[tuple[str, str]]:
+#: What precedes a view's name in ``Definition``: the MFC tag of its class
+#: (declared, ``moAbsoluteView``, ``moUnfoldedView``…, or a reference), two
+#: null bytes, and the reference to the class of the name. Other named
+#: objects do not have the two null bytes.
+TETE_VUE = re.compile(rb"(?:\xff\xff..[\x06-\x40]\x00mo\w*View|.[\x80-\xbf])"
+                      rb"\x00\x00.[\x80-\xbf](?=\xff\xfe\xff)", re.DOTALL)
+
+
+def _vues_par_classe(defn: bytes) -> set[str]:
+    """The view names recognised by their class, whatever the language of the
+    SolidWorks that wrote them."""
+    noms = set()
+    for m in TETE_VUE.finditer(defn):
+        lu = _cstring(defn, m.end())
+        if lu and lu[0] and lu[0].isprintable() and defn[lu[1]:lu[1] + 7] == bytes(7):
+            noms.add(lu[0])
+    return noms
+
+
+def _ordre_definition(defn: bytes, feuilles: list[str],
+                      n_vues: int = 0) -> list[tuple[str, str]]:
     """``[(sheet, view)…]``: the order of names in ``Definition``.
 
     A view belongs to the last sheet named before it. Names are taken from
@@ -1098,7 +1129,23 @@ def _ordre_definition(defn: bytes, feuilles: list[str]) -> list[tuple[str, str]]
     is read only as a fallback. It may keep the names of views that are
     gone: 28 on ``foodprocessor``, which has 12, all on the last sheet; two
     names shifted on ``universal beam``.
+
+    A view is recognised by its English name, ``Drawing ViewN``. When there
+    are fewer than ``n_vues``, the number of view records, the file names
+    them otherwise: they are then recognised by their class.
     """
+    ordre = _ordre_des_noms(defn, feuilles, frozenset())
+    if len(ordre) < n_vues:
+        autre = _ordre_des_noms(defn, feuilles, _vues_par_classe(defn))
+        if len(autre) > len(ordre):
+            return autre
+    return ordre
+
+
+def _ordre_des_noms(defn: bytes, feuilles: list[str],
+                    vues: set[str] | frozenset[str]) -> list[tuple[str, str]]:
+    """The order of :func:`_ordre_definition`, where any English name and any
+    name in ``vues`` is a view."""
     tete: list[tuple[str, str]] = []
     corps: list[tuple[str, str]] = []
     out, courante, vus = tete, None, set()
@@ -1113,7 +1160,8 @@ def _ordre_definition(defn: bytes, feuilles: list[str]) -> list[tuple[str, str]]
             continue
         if nom in feuilles:
             courante = nom
-        elif re.fullmatch(r"Drawing View\d+", nom) and nom not in vus:
+        elif ((nom in vues or re.fullmatch(r"Drawing View\d+", nom))
+              and nom not in vus):
             vus.add(nom)
             out.append((courante, nom))
     return corps or tete
@@ -1163,7 +1211,8 @@ def read_drawing(source: str | Path | Container,
 
     lues = [(at, v) for at, v in _vues(dl) if at > fin_feuilles]
     vues = [v for _, v in lues]
-    ordre = _ordre_definition(definition, [f.nom for f in feuilles])
+    ordre = _ordre_definition(definition, [f.nom for f in feuilles], len(vues))
+    noms_vues = frozenset(nom for _, nom in ordre)
     places = []
     for k, vue in enumerate(vues):
         if k < len(ordre):
@@ -1199,8 +1248,8 @@ def read_drawing(source: str | Path | Container,
     # in a hidden-lines-removed view.
     anciennes: dict[str, list] = {}
     bruts: dict[str, str] = {}
-    aretes = _rattacher(_aretes(flux.get("Contents/VBLists", b"")), ordre_vues,
-                        non_lus, bruts)
+    aretes = _rattacher(_aretes(flux.get("Contents/VBLists", b""), noms_vues),
+                        ordre_vues, non_lus, bruts)
     # A detail view shows its parent, enlarged and clipped to its circle;
     # one that writes no edges takes its parent's.
     meres = _details(places, definition, non_lus)
@@ -1245,7 +1294,7 @@ def read_drawing(source: str | Path | Container,
         cible.vues.append(vue)
     # A shaded view is painted with its part's display mesh, which VBLists
     # keeps for every view.
-    asm_vue = {nom: a for nom, b in bruts.items() if (a := _assemblage_de(b))}
+    asm_vue = {nom: a for nom, b in bruts.items() if (a := _assemblage_de(b, noms_vues))}
     places_asm: dict[str, list[FaceOmbree]] = {}
     if any(v.ombree or v.mode == CACHEES for v, _ in places):
         vb = flux.get("Contents/VBLists", b"")
@@ -1254,9 +1303,10 @@ def read_drawing(source: str | Path | Container,
         pieces = {}
         for m in re.finditer(re.escape(UTF16), vb):
             lu = _cstring(vb, m.start())
-            nom = PIECE_VUE.match(lu[0]) if lu else None
-            if nom:
-                pieces.setdefault(nom.group(2), nom.group(1).lower())
+            vue_nom = _vue_nommee(lu[0], noms_vues) if lu else None
+            piece = PIECE_VUE.match(lu[0]) if vue_nom else None
+            if piece:
+                pieces.setdefault(vue_nom, piece.group(1).lower())
 
         def faces_de(nom: str, placer: bool = True) -> list[FaceOmbree]:
             if nom in pieces:
