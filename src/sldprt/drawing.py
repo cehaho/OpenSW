@@ -31,8 +31,8 @@ module recomputes nothing, it reads them and places them.
 ``Contents/VBLists``
     The edges of each view, **in 3D, in the part's frame**, already
     tessellated: ``[body u32][kind u32][n u32][n × (x, y, z)]``, kind
-    ``0x321`` edge, ``0x331`` silhouette (older versions write kind 0). A
-    view projects them with its matrix: ``sheet = position + scale·(p·R) + t``.
+    ``0x321`` edge, ``0x331`` silhouette (older versions write kind 0, some
+    of them with ``float32`` points). A view projects them with its matrix: ``sheet = position + scale·(p·R) + t``.
     Edges precede the name of the view they belong to; a section view's
     come under another name (``…-SectionAssembly-1``).
 
@@ -89,9 +89,15 @@ TRAITS = {
 #: The ``<MOD-…>`` symbols rendered as characters. Others stay drawn by
 #: their glyph, which the file also carries.
 SYMBOLES = {"DIAM": "Ø", "PM": "±", "DEG": "°"}
+#: Those rendered as characters only for lack of a glyph, which older
+#: versions do not write: counterbore, depth, perpendicularity, parallelism.
+SYMBOLES_SANS_GLYPHE = {("HOLE", "SPOT"): "⌴", ("HOLE", "DEPTH"): "↧",
+                        ("IGTOL", "PERP"): "⟂", ("IGTOL", "PARA"): "∥"}
 
 #: Edge kinds of ``VBLists``; older versions write 0 for an edge.
 ARETE, SILHOUETTE, ARETE_ANCIENNE = 0x321, 0x331, 0
+#: Seen on a few edges of a file whose points are in single precision.
+ARETE_ANCIENNE_1 = 1
 #: A third kind of visible edge, with the same record body. What sets it
 #: apart from a 0x321 edge is not established.
 ARETE_301 = 0x301
@@ -291,6 +297,48 @@ def _doubles(d: bytes, at: int, n: int) -> tuple[float, ...] | None:
     return None
 
 
+def _fin_simple(d: bytes, at: int) -> bool:
+    """What closes an edge whose points are in single precision:
+    ``ff×4 00×8 [layer] ff×4 [colour]``. The layer is −1 or a small
+    integer; the colour −1 or a ``COLORREF``."""
+    if at + 24 > len(d) or not d.startswith(b"\xff" * 4 + bytes(8), at):
+        return False
+    calque, vide, couleur = unpack_from("<3I", d, at + 12)
+    return (vide == SANS_CORPS and (calque == SANS_CORPS or calque < 4096)
+            and (couleur == SANS_CORPS or couleur < 1 << 24))
+
+
+def _copie_de_coupe(vb: bytes, fin: int) -> tuple[int, int] | None:
+    """``(start, n)`` of the ``n`` edges that follow a group name ending at
+    ``fin``: 16 null bytes, a ``u32``, ``n``, four ``ff`` bytes. They are the
+    section's hatching, which its group already carries."""
+    if (fin + 28 > len(vb) or vb[fin:fin + 16] != bytes(16)
+            or vb[fin + 24:fin + 28] != b"\xff" * 4):
+        return None
+    drapeau, n = unpack_from("<2I", vb, fin + 16)
+    return (fin + 28, n) if drapeau <= 1 and 0 < n < 100_000 else None
+
+
+def _simples(d: bytes, at: int, n: int) -> tuple[float, ...] | None:
+    """``n`` single-precision floats, the points of an edge; ``None`` if what
+    follows is not the end of such a record: one byte, 18 more bytes if it
+    is 1, the kind of the exact curve (0: none), for a curve its number of
+    ``double`` and those ``double``, 12 bytes, and the end that
+    :func:`_fin_simple` recognises."""
+    fin = at + 4 * n
+    if fin >= len(d) or d[fin] > 1:
+        return None
+    suite = fin + 1 + 18 * d[fin]
+    if suite + 8 > len(d):
+        return None
+    courbe, doubles = unpack_from("<2I", d, suite)
+    suite += 8 + 8 * doubles if courbe else 4
+    if courbe > 2 or not _fin_simple(d, suite + 12):
+        return None
+    v = unpack_from(f"<{n}f", d, at)
+    return v if all(math.isfinite(x) and abs(x) < BORNE_M for x in v) else None
+
+
 def _cstring(d: bytes, at: int) -> tuple[str, int] | None:
     if d[at : at + 3] != UTF16 or at + 4 > len(d):
         return None
@@ -387,9 +435,9 @@ def _teinte_texte(d, at):
 
 
 def _symbole(d, at):
-    """``(x, y, library, name, n, end)`` of a ``<MOD-DIAM>`` symbol: base
-    point, the library at +44, the name, then ``u32 n``, the number of glyph
-    items that follow."""
+    """``(x, y, library, name, n, end, angle)`` of a ``<MOD-DIAM>`` symbol:
+    base point, the angle at +28, the library at +44, the name, then
+    ``u32 n``, the number of glyph items that follow."""
     v = _doubles(d, at, 3)
     lib = _cstring(d, at + 44)
     if v is None or lib is None or not lib[0]:
@@ -397,10 +445,18 @@ def _symbole(d, at):
     nom = _cstring(d, lib[1])
     if nom is None or not nom[0] or nom[1] + 4 > len(d):
         return None
+    angle = unpack_from("<d", d, at + 28)[0]
+    if not (math.isfinite(angle) and abs(angle) <= 2 * math.pi + 1e-9):
+        angle = 0.0
     n = unpack_from("<I", d, nom[1])[0]
     if n > 64:
-        return None
-    return _mm(v[0]), _mm(v[1]), lib[0], nom[0], n, nom[1] + 4
+        # Older versions do not write this number: the next item, a text, a
+        # symbol or a pen, comes at once.
+        if (n > 0x400 or nom[1] + 8 > len(d)
+                or unpack_from("<I", d, nom[1] + 4)[0] not in (TEXTE, SYMBOLE, PLUME)):
+            return None
+        return _mm(v[0]), _mm(v[1]), lib[0], nom[0], 0, nom[1], angle
+    return _mm(v[0]), _mm(v[1]), lib[0], nom[0], n, nom[1] + 4, angle
 
 
 def _couleurs_explicites(defn: bytes) -> set[tuple[int, int, int]]:
@@ -581,13 +637,16 @@ def _primitives(d: bytes, debut: int, non_lus: dict,
         elif genre == SYMBOLE and 0x40 <= code <= 0x400:
             lu = _symbole(d, corps)
             if lu is not None:
-                x, y, lib, sym, k, fin = lu
-                if lib == "MOD" and sym in SYMBOLES:
+                x, y, lib, sym, k, fin, angle = lu
+                signe = SYMBOLES.get(sym) if lib == "MOD" else None
+                if signe is None and not k:
+                    signe = SYMBOLES_SANS_GLYPHE.get((lib, sym))
+                if signe:
                     out.append((i, Texte(x, y, _mm(hauteur or 0.0035),
-                                         SYMBOLES[sym], nom,
+                                         signe, nom,
                                          teinte or plume_texte, police,
                                          bool(style & GRAS),
-                                         bool(style & ITALIQUE))))
+                                         bool(style & ITALIQUE), angle)))
                     teinte = None
                     glyphe = k
                 else:
@@ -646,32 +705,46 @@ def _aretes(vb: bytes, vues=()) -> list[tuple[str | None, str, list]]:
     (:func:`_vue_nommee`).
     """
     noms = []
+    copies: dict[int, int] = {}  # where a copy starts, how many edges
     for m in re.finditer(re.escape(UTF16), vb):
         lu = _cstring(vb, m.start())
         if lu and "@" in lu[0] and lu[0].isprintable():
             noms.append((m.start(), _vue_nommee(lu[0], vues), lu[0]))
+            copie = _copie_de_coupe(vb, lu[1])
+            if copie:
+                copies[copie[0]] = copie[1]
     # Kind 0 only in a file that has no edge of the current kinds: in one
-    # that has, it also matches bytes that are not an edge.
-    for genres, depuis in (((ARETE, SILHOUETTE, ARETE_301, ARETE_311, ARETE_323), 0),
-                           ((ARETE_ANCIENNE,), 1)):
+    # that has, it also matches bytes that are not an edge. It is read in
+    # single precision first, which the end of the record proves: read as
+    # double, those points give edges shorter than a micron.
+    for genres, depuis, lire, taille in (
+            ((ARETE, SILHOUETTE, ARETE_301, ARETE_311, ARETE_323), 0, _doubles, 24),
+            ((ARETE_ANCIENNE, ARETE_ANCIENNE_1), 1, _simples, 12),
+            ((ARETE_ANCIENNE,), 1, _doubles, 24)):
         paquets = [(nom, brut, []) for _, nom, brut in noms]
         trouve = False
-        i, n = 0, len(vb) - 12
+        i, n, a_passer = 0, len(vb) - 12, 0
         while i < n:
             corps, genre, k = unpack_from("<III", vb, i)
             # A body of −1 (0xFFFFFFFF) carries the two longest edges of the
             # cropped view of `chair`.
             if (genre in genres and (depuis <= corps < 4096 or corps == SANS_CORPS)
                     and 1 <= k < 500_000):
-                pts = _doubles(vb, i + 12, 3 * k)
+                pts = lire(vb, i + 12, 3 * k)
                 if pts is not None:
                     trouve = True
+                    if lire is _simples:
+                        a_passer = copies.get(i, a_passer)
+                        if a_passer:
+                            a_passer -= 1
+                            i += 12 + taille * k
+                            continue
                     j = next((x for x, (at, _, _) in enumerate(noms) if at > i), None)
                     if j is not None:
                         paquets[j][2].append(
                             (i, corps, genre,
                              [pts[3 * a : 3 * a + 3] for a in range(k)]))
-                    i += 12 + 24 * k
+                    i += 12 + taille * k
                     continue
             i += 1
         if trouve:
@@ -1109,19 +1182,39 @@ TETE_VUE = re.compile(rb"(?:\xff\xff..[\x06-\x40]\x00mo\w*View|.[\x80-\xbf])"
                       rb"\x00\x00.[\x80-\xbf](?=\xff\xfe\xff)", re.DOTALL)
 
 
-def _vues_par_classe(defn: bytes) -> set[str]:
-    """The view names recognised by their class, whatever the language of the
-    SolidWorks that wrote them."""
+#: What precedes the name of an object, view or not: the reference to its class.
+TETE_NOM = re.compile(rb".[\x80-\xbf](?=\xff\xfe\xff)", re.DOTALL)
+
+
+def _nomme_un_objet(defn: bytes, fin: int) -> bool:
+    """Is the name ending at ``fin`` that of an object (seven null bytes
+    follow it), or a mere mention?"""
+    return defn[fin:fin + 7] == bytes(7)
+
+
+def _vues_par_classe(defn: bytes, vb: bytes = b"") -> set[str]:
+    """The view names, whatever the language of the SolidWorks that wrote
+    them: recognised by their class or, for a section view, whose class is
+    written far from its name, quoted by a group of ``VBLists``. A name in
+    ``*`` (``*Front``) is an orientation, not a view."""
+    cites = set()
+    for m in re.finditer(re.escape(UTF16), vb):
+        lu = _cstring(vb, m.start())
+        if lu and "@" in lu[0]:
+            cites.add(lu[0].partition("/")[0].rpartition("@")[2])
     noms = set()
-    for m in TETE_VUE.finditer(defn):
-        lu = _cstring(defn, m.end())
-        if lu and lu[0] and lu[0].isprintable() and defn[lu[1]:lu[1] + 7] == bytes(7):
-            noms.add(lu[0])
+    for tete, admis in ((TETE_VUE, None), (TETE_NOM, cites)):
+        for m in tete.finditer(defn):
+            lu = _cstring(defn, m.end())
+            if (lu and lu[0] and lu[0].isprintable() and not lu[0].startswith("*")
+                    and (admis is None or lu[0] in admis)
+                    and _nomme_un_objet(defn, lu[1])):
+                noms.add(lu[0])
     return noms
 
 
 def _ordre_definition(defn: bytes, feuilles: list[str],
-                      n_vues: int = 0) -> list[tuple[str, str]]:
+                      n_vues: int = 0, vb: bytes = b"") -> list[tuple[str, str]]:
     """``[(sheet, view)…]``: the order of names in ``Definition``.
 
     A view belongs to the last sheet named before it. Names are taken from
@@ -1136,7 +1229,7 @@ def _ordre_definition(defn: bytes, feuilles: list[str],
     """
     ordre = _ordre_des_noms(defn, feuilles, frozenset())
     if len(ordre) < n_vues:
-        autre = _ordre_des_noms(defn, feuilles, _vues_par_classe(defn))
+        autre = _ordre_des_noms(defn, feuilles, _vues_par_classe(defn, vb))
         if len(autre) > len(ordre):
             return autre
     return ordre
@@ -1145,7 +1238,11 @@ def _ordre_definition(defn: bytes, feuilles: list[str],
 def _ordre_des_noms(defn: bytes, feuilles: list[str],
                     vues: set[str] | frozenset[str]) -> list[tuple[str, str]]:
     """The order of :func:`_ordre_definition`, where any English name and any
-    name in ``vues`` is a view."""
+    name in ``vues`` is a view. A sheet whose name is somewhere that of an
+    object starts only there: it is also mentioned elsewhere."""
+    objets = {f for f in feuilles if 0 < len(f) < 255 and any(
+        _nomme_un_objet(defn, m.end()) for m in re.finditer(
+            re.escape(UTF16 + bytes([len(f)]) + f.encode("utf-16-le")), defn))}
     tete: list[tuple[str, str]] = []
     corps: list[tuple[str, str]] = []
     out, courante, vus = tete, None, set()
@@ -1159,7 +1256,8 @@ def _ordre_des_noms(defn: bytes, feuilles: list[str],
                 out, courante, vus = corps, None, set()
             continue
         if nom in feuilles:
-            courante = nom
+            if nom not in objets or _nomme_un_objet(defn, lu[1]):
+                courante = nom
         elif ((nom in vues or re.fullmatch(r"Drawing View\d+", nom))
               and nom not in vus):
             vus.add(nom)
@@ -1211,7 +1309,8 @@ def read_drawing(source: str | Path | Container,
 
     lues = [(at, v) for at, v in _vues(dl) if at > fin_feuilles]
     vues = [v for _, v in lues]
-    ordre = _ordre_definition(definition, [f.nom for f in feuilles], len(vues))
+    ordre = _ordre_definition(definition, [f.nom for f in feuilles], len(vues),
+                              flux.get("Contents/VBLists", b""))
     noms_vues = frozenset(nom for _, nom in ordre)
     places = []
     for k, vue in enumerate(vues):
@@ -1270,7 +1369,8 @@ def read_drawing(source: str | Path | Container,
             # A shaded view also writes edges the shading hides: neither the
             # DXF nor the screen shows them — except the 0x311 edges mixed
             # with its silhouettes.
-            if (vue.ombree and genre not in (ARETE, SILHOUETTE, ARETE_ANCIENNE)
+            if (vue.ombree and genre not in (ARETE, SILHOUETTE, ARETE_ANCIENNE,
+                                              ARETE_ANCIENNE_1)
                     and at not in contour):
                 continue
             if plate:
@@ -1288,7 +1388,7 @@ def read_drawing(source: str | Path | Container,
                 non_lus["edge off the sheet"] = non_lus.get("edge off the sheet", 0) + 1
                 continue
             vue.aretes.append(Polyligne(q, corps, genre == SILHOUETTE, f"A{at}"))
-            if not plate and ((vue.ombree and genre == ARETE_ANCIENNE)
+            if not plate and ((vue.ombree and genre in (ARETE_ANCIENNE, ARETE_ANCIENNE_1))
                               or vue.mode == CACHEES):
                 anciennes.setdefault(vue.nom, []).append((vue.aretes[-1], pts))
         cible.vues.append(vue)
@@ -1567,8 +1667,14 @@ def _boite(feuille: Feuille) -> tuple[float, float, float, float]:
             xs += [el.x1, el.x2]
             ys += [el.y1, el.y2]
         elif isinstance(el, Arc):
-            xs += [el.cx - el.r, el.cx + el.r]
-            ys += [el.cy - el.r, el.cy + el.r]
+            # An arc counts only for what it shows: an angle dimension has
+            # some of 2 m radius, a few centimetres long.
+            quart = math.pi / 2
+            a0, a1 = (0.0, 3 * quart) if el.cercle else (el.a0, el.a1)
+            angles = [a0, a1, *(k * quart for k in range(math.ceil(a0 / quart),
+                                                         math.floor(a1 / quart) + 1))]
+            xs += [el.cx + el.r * math.cos(t) for t in angles]
+            ys += [el.cy + el.r * math.sin(t) for t in angles]
         elif isinstance(el, Polygone):
             xs += [p[0] for p in el.points]
             ys += [p[1] for p in el.points]
