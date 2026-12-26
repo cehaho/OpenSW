@@ -122,7 +122,9 @@ def write_step_assembly(asm: Assembly, parts: dict[str, Model], path: str | Path
                 solids.append(f"#{n}")
         if not solids:
             writer.rewind(mark)
-            report.refused[label] = translator.report.refusals() or "no solid body"
+            report.refused[label] = translator.report.refusals() or (
+                "only surface bodies" if translator.report.partition_sheets
+                else "no solid body")
             written[key] = None
             return None
         frame = writer.add(f"AXIS2_PLACEMENT_3D ( 'NONE', #{origin}, $, $ )")
@@ -167,9 +169,11 @@ def write_step_assembly(asm: Assembly, parts: dict[str, Model], path: str | Path
         if done is not None:
             instances.append((c, done))
     if not instances:
-        raise StepError("no part of the assembly could be written"
-                        + (f"; missing: {', '.join(report.missing)}"
-                           if report.missing else ""))
+        error = StepError("no part of the assembly could be written"
+                          + (f"; missing: {', '.join(report.missing)}"
+                             if report.missing else ""))
+        error.report = report
+        raise error
 
     # The assembly: one frame per instance, the component matrix. A point is
     # placed at p·R + t, so the part x axis goes to row 0 of R, z to row 2.

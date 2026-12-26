@@ -15,6 +15,10 @@ COLOUR_ATTRIBUTE = "SDL/TYSA_COLOUR"
 class Model:
     nodes: list[Node]
     by_index: dict[int, Node] = field(default_factory=dict)
+    #: The part configuration this geometry is, and all those the part
+    #: lists; ``None`` and empty when the file does not say.
+    configuration: str | None = None
+    configurations: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.by_index:

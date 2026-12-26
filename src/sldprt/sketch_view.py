@@ -49,6 +49,11 @@ SAG = 0.001
 PLANAR, SPATIAL = "ProfileFeature", "3DProfileFeature"
 SKETCH_TYPE = PLANAR
 LIBRARY_TYPE = "LibraryFeature"
+#: The part's origin, which ``KeyWords`` lists among the sketches.
+ORIGIN_TYPE = "OriginProfileFeature"
+#: Why a sketch is not read (:attr:`Reading.unread`).
+OLD_SAVE = "saved by a SolidWorks version whose sketches are not read"
+NO_CURVE = "no curve found in it"
 #: Allowed gap (mm) between an approximated B-spline and the points it follows.
 TOLERANCE_MM = 1e-4
 
@@ -155,7 +160,7 @@ def _point3d(p) -> dict | None:
 def _complete(data: bytes, node: dict, named, end: int, recent: bool) -> None:
     """Fill a sketch node's segments: ellipses and splines for a planar
     sketch, the whole sketch for a 3D one. A reader that fails leaves the
-    node as it was."""
+    node as it was, and says why in ``unread``."""
     try:
         if node["type"] == PLANAR:
             sketch = node.get("sketch")
@@ -169,8 +174,8 @@ def _complete(data: bytes, node: dict, named, end: int, recent: bool) -> None:
             sk = sketch3d(data, named.offset, end)
             node["sketch"] = {"model_to_sketch": list(IDENTITY),
                               "segments": [_segment3d(s) for s in sk.segments]}
-    except Exception:
-        return
+    except Exception as failure:
+        node["unread"] = f"{type(failure).__name__}: {failure}"
 
 
 def _close_folders(data: bytes, order: list[str], regions: dict[str, tuple[int, int]]) -> None:
@@ -559,34 +564,67 @@ def _third_points(data: bytes, names: set[str]) -> dict[str, dict[int, tuple]]:
 # The reading, and what comes out of it.
 
 
+def _unread(container, nodes: list[dict], found: list[dict]) -> dict[str, str]:
+    """The sketches the part lists that were not read, or not whole, by
+    name, and why. The origin, which SolidWorks files as a sketch, is not one."""
+    old = (document_version(container) or 0) < SKETCHES_SINCE
+    read_names = {e["name"] for e in found}
+    failed: dict[str, str] = {}
+
+    def walk(items):
+        for n in items:
+            if n.get("unread"):
+                failed[n["name"]] = n["unread"]
+            walk(n.get("children") or [])
+
+    walk(nodes)
+    keywords = read_keywords(container)
+    tree_data = tree_stream(container)[1]
+    classes = node_types(tree_data, named_objects(tree_data), {k.id: k.type for k in keywords})
+    out = {}
+    for k in keywords:
+        if k.tag != "Sketch" or classes.get(k.name) == ORIGIN_TYPE:
+            continue
+        if k.name in failed:
+            out[k.name] = failed[k.name]
+        elif k.name not in read_names:
+            out[k.name] = OLD_SAVE if old else NO_CURVE
+    return out
+
+
 @dataclass
 class Reading:
     """A part's sketches (:func:`sketches`) and the axis point of its 3D
     sketch arcs (:func:`_third_points`): what :func:`strokes` and
-    :func:`write_step` share."""
+    :func:`write_step` share. ``unread``: what :func:`_unread` found."""
 
     name: str
     sketches: list[dict] = field(default_factory=list)
     thirds: dict[str, dict[int, tuple]] = field(default_factory=dict)
+    unread: dict[str, str] = field(default_factory=dict)
 
 
 def read(part) -> Reading:
     """Read the sketches of ``part`` (a ``.SLDPRT`` path)."""
     part = Path(part)
     container = open_container(part)
-    found_sketches = sketches(tree(container))
+    nodes = tree(container)
+    found_sketches = sketches(nodes)
     thirds: dict[str, dict[int, tuple]] = {}
     names = {e["name"].split("<", 1)[0] for e in found_sketches if e["3d"]}
     if names:
         found = tree_stream(container)
         if found:
             thirds = _third_points(found[1], names)
-    return Reading(part.stem, found_sketches, thirds)
+    return Reading(part.stem, found_sketches, thirds,
+                   _unread(container, nodes, found_sketches))
 
 
-def _walk(reading: Reading, drawing, layer) -> None:
+def _walk(reading: Reading, drawing, layer) -> int:
     """Each segment of each sketch to ``drawing``; ``layer(e, s)`` names the
-    layer of segment ``s`` of sketch ``e``."""
+    layer of segment ``s`` of sketch ``e``. Returns how many segments could
+    not be drawn: an arc whose plane is not found, a curve without its data."""
+    undrawn = 0
     for e in reading.sketches:
         frame = IDENTITY_FRAME if e["3d"] or not e["frame"] else Frame(e["frame"])
         thirds = reading.thirds.get(e["name"].split("<", 1)[0], {}) if e["3d"] else {}
@@ -595,8 +633,10 @@ def _walk(reading: Reading, drawing, layer) -> None:
             if e["3d"] and s["type"] == 1:
                 normal = _normal_3d(s, thirds.get(s["id"][1]))
                 if normal is None:
+                    undrawn += 1
                     continue
-            draw_segment(drawing, layer(e, s), s, frame, normal)
+            undrawn += not draw_segment(drawing, layer(e, s), s, frame, normal)
+    return undrawn
 
 
 def strokes(reading) -> list[dict]:

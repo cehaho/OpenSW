@@ -167,12 +167,20 @@ def is_partition_stream(name: str) -> bool:
 
 
 def main_partition(container: Container) -> Transmit | None:
+    found = configuration_partition(container)
+    return None if found is None else found[1]
+
+
+def configuration_partition(container: Container) -> tuple[int, Transmit] | None:
+    """The partition a part is read from, with the id of the configuration
+    it is the geometry of: the first one saved. The others are not read."""
     for stream, transmits in extract_transmits(container).items():
-        if not _PARTITION_STREAM.search(stream):
+        named = _PARTITION_STREAM.search(stream)
+        if not named:
             continue
         for transmit in transmits:
             if transmit.guise == "partition":
-                return transmit
+                return int(named.group(1)), transmit
     return None
 
 
