@@ -50,6 +50,8 @@ class WriteReport:
     skipped_surfaces: dict[str, int] = field(default_factory=dict)
     skipped_curves: dict[str, int] = field(default_factory=dict)
     skipped_topology: dict[str, int] = field(default_factory=dict)
+    #: Bodies without a single face (curves, points): nothing to write.
+    faceless_bodies: int = 0
     skipped_bodies: int = 0
     skipped_body_nodes: list[tuple[int, int]] = field(default_factory=list)
     approximated_curves: int = 0
@@ -1467,6 +1469,7 @@ class Translator:
             self._forget_since(mark, faces_written)
             return None
         if not faces:
+            self.report.faceless_bodies += 1
             self._forget_since(mark, faces_written)
             return None
         return faces

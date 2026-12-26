@@ -395,15 +395,21 @@ def sheets(container: Container) -> list[dict]:
     return out
 
 
+def configuration_names(container: Container) -> list[tuple[int, str]]:
+    """The part's configurations, ``(id, name)`` in file order; empty when
+    the file does not list them (older saves, assemblies, drawings)."""
+    root = _xml(container, "swXmlContents/Features")
+    if root is None:
+        return []
+    return [(int(e.get("swID")), e.get("swName"))
+            for e in root.iter(f"{{{_NS_SW}}}swConfiguration")
+            if (e.get("swID") or "").isdigit()]
+
+
 def read_properties(container: Container) -> dict:
     """Everything the document says about itself, read, never computed."""
     info = _information(container)
-    configs_found = []
-    root = _xml(container, "swXmlContents/Features")
-    if root is not None:
-        configs_found = [(int(e.get("swID")), e.get("swName"))
-                         for e in root.iter(f"{{{_NS_SW}}}swConfiguration")
-                         if (e.get("swID") or "").isdigit()]
+    configs_found = configuration_names(container)
     streams = {b.name for b in container.blobs}
     configs = []
     for n, name in configs_found:

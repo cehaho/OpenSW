@@ -6,7 +6,8 @@ in their ``.SLDPRT`` files. So:
 * each part found **next to the assembly** (same folder, or one below) is
   read exactly, and the assembly arrives as SolidWorks would export it to
   STEP: one product per part, one placed instance per component;
-* a component whose part is not found arrives as the **display mesh** the
+* a component whose part is not found, or shows another configuration of it
+  than the one read, arrives as the **display mesh** the
   assembly keeps of it — what SolidWorks itself shows before the parts are
   resolved. It is a mesh, not a solid, and the report view says which.
 
@@ -16,12 +17,14 @@ Mates are not converted.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import FreeCAD
 
 from . import sketches
-from .importer import group, insert_step, paint, say, warn
+from .importer import group, insert_step, listed, paint, say, warn
+from .part import incomplete, losses
 from .sldprt.assembly import read_assembly
 
 MM = 1000.0
@@ -63,54 +66,100 @@ def load(path, doc) -> None:
         warn(f"not shown: {motif} — {n}")
 
     files = neighbours(path)
-    wanted = {c.fichier.lower(): c.fichier for c in visible}
-    exact: set[str] = set()
-    if any(key in files for key in wanted):
-        exact = _exact(path, doc, asm, files, wanted)
-    meshed = [c for c in visible if c.fichier.lower() not in exact]
+    exact = _exact(path, doc, asm, visible, files)
+    placed = {id(c) for c in exact}
+    meshed = [c for c in visible if id(c) not in placed]
     if meshed:
-        _meshes(doc, meshed)
-        names = sorted({c.fichier for c in meshed})
-        warn(f"{len(meshed)} component(s) shown by their display mesh, not exact — "
-             f"put these parts next to the assembly: {', '.join(names)}")
-    _sketches(doc, visible, files, exact)
+        _meshes(doc, asm, meshed)
+        warn(f"{len(meshed)} component(s) shown by their display mesh, not exact")
+        absent = sorted({c.fichier for c in meshed if c.fichier.lower() not in files})
+        if absent:
+            warn(f"parts not found, put them next to the assembly: {', '.join(absent)}")
+    _sketches(doc, exact, files)
 
 
-def _exact(path, doc, asm, files, wanted) -> set[str]:
+def _exact(path, doc, asm, visible, files) -> list:
     """Import the assembly as STEP from the parts found. Returns the
-    lower-cased names of the parts that went in."""
+    components that went in."""
     from .sldprt.load import load_model
+    from .sldprt.step import StepError
     from .sldprt.step_assembly import write_step_assembly
 
     models = {}
-    for key, name in wanted.items():
+    for key, name in {c.fichier.lower(): c.fichier for c in visible}.items():
         if key not in files:
             continue
         try:
             models[name] = load_model(files[key])
         except Exception as failure:
             warn(f"{name}: unreadable — {type(failure).__name__}: {failure}")
-    if not models:
-        return set()
+    kept, unchecked = _in_the_configuration_read(visible, models)
+    if not kept:
+        return []
     written: set[str] = set()
 
-    def write(target) -> str:
-        report = write_step_assembly(asm, models, target, name=path.stem)
+    def tell(report) -> None:
         for name, why in report.refused.items():
             warn(f"{name}: no body written — {why}")
+        for name, part in report.parts.items():
+            losses(name, part)
+
+    def write(target) -> str:
+        try:
+            report = write_step_assembly(replace(asm, composants=kept), models, target,
+                                         name=path.stem)
+        except StepError as failure:
+            if getattr(failure, "report", None) is not None:
+                tell(failure.report)
+            raise
+        tell(report)
         written.update(name.lower() for name in report.parts)
-        return (f"exact geometry: {report.instances} instance(s) of "
-                f"{len(report.parts)} part(s)")
+        told = (f"{report.instances} instance(s) of {len(report.parts)} part(s) "
+                "from the part files")
+        if unchecked & written:
+            return told
+        return f"exact geometry: {told}" + (
+            ", some bodies missing" if any(map(incomplete, report.parts.values())) else "")
 
     try:
         insert_step(write, path.stem, doc)
     except Exception as failure:
         warn(f"no exact assembly — {type(failure).__name__}: {failure}")
-        return set()
-    return written
+        return []
+    return [c for c in kept if c.fichier.lower() in written]
 
 
-def _meshes(doc, components) -> None:
+def _in_the_configuration_read(components, models) -> tuple[list, set[str]]:
+    """The components whose part file gives the configuration they show, and
+    the parts, by lower-cased file name, for which that cannot be checked.
+
+    One geometry is read per part file, and an assembly may use the part in
+    another configuration: that instance has another shape. It is left out
+    here, named, and arrives as its display mesh.
+    """
+    by_file = {name.lower(): model for name, model in models.items()}
+    kept, unchecked = [], {}
+    others: dict[tuple[str, str], list] = {}
+    for c in components:
+        model = by_file.get(c.fichier.lower())
+        if model is None:
+            continue
+        if not c.configuration or model.configuration is None:
+            unchecked[c.fichier.lower()] = c.fichier
+        elif c.configuration != model.configuration:
+            others.setdefault((c.fichier, c.configuration), []).append(c)
+            continue
+        kept.append(c)
+    for (name, wanted), found in others.items():
+        warn(f'{name}: {len(found)} instance(s) use the configuration "{wanted}", not read — '
+             f'the geometry read is "{by_file[name.lower()].configuration}"')
+    if unchecked:
+        warn("cannot check that the configuration read is the one the assembly uses, "
+             f"its geometry may differ: {', '.join(sorted(unchecked.values()))}")
+    return kept, set(unchecked)
+
+
+def _meshes(doc, asm, components) -> None:
     """Components as the display mesh the assembly keeps, placed."""
     import Mesh
 
@@ -128,14 +177,24 @@ def _meshes(doc, components) -> None:
         obj.Placement = placement(c)
         obj.Label = c.nom
         folder.addObject(obj)
+    # Older files keep one mesh per part file, whatever the configuration.
+    shown_by: dict[int, set] = {}
+    for c in asm.composants:
+        shown_by.setdefault(id(c.faces), set()).add((c.fichier.lower(), c.configuration))
+    shared = sorted(c.nom for c in components if c.faces and len(shown_by[id(c.faces)]) > 1)
+    if shared:
+        warn("one display mesh for several configurations, the shape may be another "
+             f"configuration's: {listed(shared)}")
 
 
-def _sketches(doc, components, files, exact) -> None:
+def _sketches(doc, components, files) -> None:
     """The sketches of each part read exactly, placed once per instance."""
     shapes = {}
-    for key in sorted({c.fichier.lower() for c in components} & exact):
+    for key in sorted({c.fichier.lower() for c in components}):
         try:
-            shapes[key] = sketches.compound(sketches.read(files[key]))
+            reading = sketches.read(files[key])
+            sketches.report_unread(files[key].name, reading)
+            shapes[key] = sketches.compound(reading)
         except Exception as failure:
             warn(f"{files[key].name}: sketches not read — "
                  f"{type(failure).__name__}: {failure}")

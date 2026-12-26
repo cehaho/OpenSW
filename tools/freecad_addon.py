@@ -11,7 +11,7 @@ or publish it as the addon's repository.
   from ``freecad/``, unchanged;
 - ``opensw_fc/sldprt/`` is ``src/sldprt``, unchanged: it only imports itself
   relatively, so it runs under another package name;
-- ``LICENSE`` and ``NOTICE`` are the repository's;
+- ``LICENSE``, ``NOTICE`` and ``SECURITY.md`` are the repository's;
 - ``version.txt``: the commit it all comes from.
 """
 
@@ -42,7 +42,7 @@ def build(out: Path) -> list[Path]:
     before; anything else in *out* (a ``.git``) is left alone."""
     out.mkdir(parents=True, exist_ok=True)
     for old in ("opensw_fc", "Init.py", "importOpenSW.py", "package.xml", "README.md",
-                "LICENSE", "NOTICE", "version.txt"):
+                "LICENSE", "NOTICE", "SECURITY.md", "version.txt"):
         target = out / old
         if target.is_dir():
             shutil.rmtree(target)
@@ -50,7 +50,7 @@ def build(out: Path) -> list[Path]:
             target.unlink()
     shutil.copytree(SOURCE, out, ignore=SKIPPED, dirs_exist_ok=True)
     shutil.copytree(READER, out / "opensw_fc" / "sldprt", ignore=SKIPPED)
-    for name in ("LICENSE", "NOTICE"):
+    for name in ("LICENSE", "NOTICE", "SECURITY.md"):
         shutil.copyfile(ROOT / name, out / name)
     (out / "version.txt").write_text(commit() + "\n", encoding="utf-8", newline="\n")
     return sorted(p for p in out.rglob("*") if p.is_file() and ".git" not in p.parts)

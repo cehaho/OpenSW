@@ -22,6 +22,13 @@ def warn(text: str) -> None:
     FreeCAD.Console.PrintWarning(f"OpenSW: {text}\n")
 
 
+def listed(names, most: int = 6) -> str:
+    """Names for a report line, cut short when there are many."""
+    names = list(names)
+    more = len(names) - most
+    return ", ".join(names[:most]) + (f" and {more} more" if more > 0 else "")
+
+
 def load(filename: str, doc) -> None:
     """Read *filename* into *doc*, by its extension."""
     path = Path(filename)

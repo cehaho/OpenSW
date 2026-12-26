@@ -26,7 +26,7 @@ import Part
 import FreeCAD
 from FreeCAD import Vector
 
-from .importer import paint, warn
+from .importer import listed, paint, warn
 from .sldprt import sketch_view as sv
 
 MM = 1000.0
@@ -204,8 +204,22 @@ def _layer(_e, s) -> str:
 def edges(reading, sketch) -> Edges:
     """One sketch as edges in the model frame (millimetres)."""
     out = Edges()
-    sv._walk(sv.Reading(reading.name, [sketch], reading.thirds), out, _layer)
+    _undrawn(reading, sketch, sv._walk(sv.Reading(reading.name, [sketch], reading.thirds), out, _layer))
     return out
+
+
+def _undrawn(reading, sketch, n: int) -> None:
+    if n:
+        warn(f"{reading.name}, {sketch['name']}: {n} curve(s) missing, not placed")
+
+
+def report_unread(part: str, reading) -> None:
+    """Warn of the sketches of *part* that were not read, or not whole."""
+    by_reason: dict[str, list[str]] = {}
+    for name, why in reading.unread.items():
+        by_reason.setdefault(why, []).append(name)
+    for why, names in by_reason.items():
+        warn(f"{part}: {len(names)} sketch(es) not read, or not whole ({listed(names)}) — {why}")
 
 
 def _placement(m2s):
@@ -225,7 +239,7 @@ def _placement(m2s):
     return FreeCAD.Placement(m)
 
 
-def _sketcher(doc, sketch):
+def _sketcher(doc, reading, sketch):
     """A planar sketch as a Sketcher object, or ``None`` if it cannot be."""
     if sketch["3d"] or not sketch["frame"]:
         return None
@@ -233,8 +247,8 @@ def _sketcher(doc, sketch):
     if placement is None:
         return None
     flat = Flat()
-    for s in sketch["segments"]:
-        sv.draw_segment(flat, _layer(sketch, s), s, sv.IDENTITY_FRAME)
+    undrawn = sum(not sv.draw_segment(flat, _layer(sketch, s), s, sv.IDENTITY_FRAME)
+                  for s in sketch["segments"])
     if not flat.layers:
         return None
     obj = doc.addObject("Sketcher::SketchObject", "Sketch")
@@ -246,6 +260,7 @@ def _sketcher(doc, sketch):
         doc.removeObject(obj.Name)
         warn(f"{sketch['name']}: not a Sketcher sketch ({failure}), kept as edges")
         return None
+    _undrawn(reading, sketch, undrawn)
     return obj
 
 
@@ -267,7 +282,7 @@ def build(doc, reading) -> dict[str, list]:
     made: dict[str, list] = {}
     for sketch in reading.sketches:
         try:
-            obj = _sketcher(doc, sketch)
+            obj = _sketcher(doc, reading, sketch)
             if obj is not None:
                 obj.Label = label(sketch)
                 made[sketch["name"]] = [obj]
