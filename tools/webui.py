@@ -192,49 +192,78 @@ def run(job: Job, data: bytes) -> None:
                 "after this conversion", "detail")
 
 
+#: The page's names for what the reader returns: the reader speaks English,
+#: the JSON the page's script reads does not.
+_NOMS_PAGE = {
+    "name": "nom", "value": "valeur", "kind": "genre", "feature": "fonction",
+    # properties
+    "summary": "resume", "title": "titre", "subject": "sujet", "author": "auteur",
+    "keywords": "mots_cles", "comments": "commentaires", "created": "cree",
+    "saved": "enregistre", "saved_by": "enregistre_par", "properties": "proprietes",
+    "geometry": "geometrie", "mass": "masse", "area_m2": "aire_m2",
+    "mass_kg": "masse_kg", "inertia_kg_m2": "inertie_kg_m2", "others": "autres",
+    "material": "materiau", "physical": "physiques", "dimensions": "cotes",
+    "value_m": "valeur_m", "value_rad": "valeur_rad", "upper_m": "haut_m",
+    "lower_m": "bas_m", "links": "liens", "sheets": "feuilles",
+    "preview_png": "apercu_png", "large_preview_png": "apercu_grand_png",
+    # sketches, PMI, 3D view
+    "line": "trait", "cells": "cases", "framed": "cadre", "anchor": "ancre",
+    "body": "corps", "bodies": "corps", "radius": "rayon", "vertices": "sommets",
+}
+
+
+def pour_la_page(x):
+    """What the reader returned, under the names the page's script uses."""
+    if isinstance(x, dict):
+        return {_NOMS_PAGE.get(k, k): pour_la_page(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [pour_la_page(v) for v in x]
+    return x
+
+
 def _annotations_assemblage(job: Job, asm, fichiers: dict[str, Path], vue: dict) -> None:
     """The sketches and PMI of the supplied parts, placed where the assembly
     places each visible instance: read once per part, in its frame (mm),
     then sent through the component's matrix. A name says the instance:
     ``cube-1 · Sketch1``. An unreadable part does not break the view."""
     from sldprt import sketch_view
-    from sldprt.dimxpert import pmi_en_vue
+    from sldprt.dimxpert import pmi_for_view
 
     say = job.journal.say
     lues: dict[str, tuple[list, list]] = {}
-    for nom in dict.fromkeys(c.fichier for c in asm.composants):
+    for nom in dict.fromkeys(c.file for c in asm.components):
         chemin = fichiers.get(nom.lower())
         if chemin is None or chemin.suffix.lower() != ".sldprt":
             continue
         esq, pmi = [], []
         try:
-            esq = sketch_view.strokes(chemin)
+            esq = pour_la_page(sketch_view.strokes(chemin))
         except Exception as échec:
             say(f"{nom}: sketches not read — {type(échec).__name__}: {échec}", "note")
         try:
-            pmi = pmi_en_vue(chemin)
+            pmi = pour_la_page(pmi_for_view(chemin))
         except Exception as échec:
             say(f"{nom}: PMI not read — {type(échec).__name__}: {échec}", "note")
         lues[nom] = (esq, pmi)
 
     def placer(c, xyz):
-        q = c.placer([v / 1000 for v in xyz])
+        q = c.place([v / 1000 for v in xyz])
         return [1000 * v for v in q]
 
     esquisses, annotations = [], []
-    for c in asm.composants:
-        if c.cache or c.supprime or c.fichier not in lues:
+    for c in asm.components:
+        if c.hidden or c.suppressed or c.file not in lues:
             continue
-        esq, pmi = lues[c.fichier]
+        esq, pmi = lues[c.file]
         for e in esq:
-            placé = dict(e, nom=f"{c.nom} · {e['nom']}")
+            placé = dict(e, nom=f"{c.name} · {e['nom']}")
             for clé in ("trait", "construction"):
                 pts = e[clé]
                 placé[clé] = [v for i in range(0, len(pts), 3)
                               for v in placer(c, pts[i:i + 3])]
             esquisses.append(placé)
         for a in pmi:
-            annotations.append(dict(a, nom=f"{c.nom} · {a['nom']}", ancre=placer(c, a["ancre"])))
+            annotations.append(dict(a, nom=f"{c.name} · {a['nom']}", ancre=placer(c, a["ancre"])))
     if esquisses:
         vue["esquisses"] = esquisses_en_vue(esquisses, vue["centre"])
         say(f"sketches: {len(esquisses)} in the view, placed per instance", "ok")
@@ -255,7 +284,7 @@ def lire_fiche(job: Job) -> None:
         from sldprt import open_container
         from sldprt.properties import read_properties as fiche
 
-        f = fiche(open_container(job.source))
+        f = pour_la_page(fiche(open_container(job.source)))
     except Exception:
         return
     for cle, png in (("apercu", f.pop("apercu_png")),
@@ -308,22 +337,23 @@ ROUTE_PLAN = "plan"
 def plan_json(source) -> dict:
     """A drawing (a path, or one already read) ready for the page: each
     sheet as SVG."""
-    from sldprt.drawing import Drawing, read_drawing, to_svg
+    from sldprt.drawing import Drawing, read_drawing
+    from sldprt.drawing_export import to_svg
 
     dessin = source if isinstance(source, Drawing) else read_drawing(source)
     return {
         "feuilles": [
             {
-                "nom": f.nom,
+                "nom": f.name,
                 "active": f.active,
                 "svg": to_svg(f),
                 "elements": len(f.elements),
-                "vues": [{"nom": v.nom, "echelle": v.echelle,
-                          "aretes": len(v.aretes)} for v in f.vues],
+                "vues": [{"nom": v.name, "echelle": v.scale,
+                          "aretes": len(v.edges)} for v in f.views],
             }
-            for f in dessin.feuilles
+            for f in dessin.sheets
         ],
-        "non_lus": dessin.non_lus,
+        "non_lus": dessin.unread,
     }
 
 
@@ -356,7 +386,8 @@ def voir(job: Job, data: bytes) -> None:
         say(f"reader: {version()}", "detail")
         say("drawing: sldprt.drawing.read_drawing()", "step")
         début = time.monotonic()
-        from sldprt.drawing import read_drawing, to_dxf
+        from sldprt.drawing import read_drawing
+        from sldprt.drawing_export import to_dxf
 
         dessin = read_drawing(source, assemblages or None)
         plan = plan_json(dessin)
@@ -387,14 +418,14 @@ def voir(job: Job, data: bytes) -> None:
 def exporter_plan(dessin, source: Path, to_dxf) -> Path:
     """The drawing as DXF next to *source*: one file per sheet, zipped when
     there are several."""
-    if len(dessin.feuilles) == 1:
+    if len(dessin.sheets) == 1:
         sortie = source.with_suffix(".dxf")
-        sortie.write_bytes(to_dxf(dessin.feuilles[0]).encode("cp1252"))
+        sortie.write_bytes(to_dxf(dessin.sheets[0]).encode("cp1252"))
         return sortie
     sortie = source.with_suffix(".zip")
     with zipfile.ZipFile(sortie, "w", zipfile.ZIP_DEFLATED) as z:
-        for i, f in enumerate(dessin.feuilles, start=1):
-            nom = re.sub(r"[^\w -]", "_", f.nom).strip() or str(i)
+        for i, f in enumerate(dessin.sheets, start=1):
+            nom = re.sub(r"[^\w -]", "_", f.name).strip() or str(i)
             z.writestr(f"{source.stem}-{i:02d}-{nom}.dxf",
                        to_dxf(f).encode("cp1252"))
     return sortie
@@ -439,7 +470,7 @@ def _step_assemblage(job: Job, asm, fichiers: dict[str, Path], sortie: Path) -> 
     from sldprt.step_assembly import write_step_assembly
 
     say = job.journal.say
-    voulus = {c.fichier.lower(): c.fichier for c in asm.composants if not c.supprime}
+    voulus = {c.file.lower(): c.file for c in asm.components if not c.suppressed}
     modeles = {}
     with CONVERSION:
         for cle, nom in voulus.items():
@@ -473,12 +504,12 @@ def _fiches_pieces(asm, fichiers: dict[str, Path]) -> dict:
     from sldprt.properties import read_properties
 
     out = {}
-    for nom in dict.fromkeys(c.fichier for c in asm.composants):
+    for nom in dict.fromkeys(c.file for c in asm.components):
         chemin = fichiers.get(nom.lower())
         if chemin is None:
             continue
         try:
-            f = read_properties(open_container(chemin))
+            f = pour_la_page(read_properties(open_container(chemin)))
         except Exception:
             continue
         out[nom] = {
@@ -527,7 +558,8 @@ def voir_assemblage(job: Job, data: bytes) -> None:
     is uploaded is deleted as soon as it is read; the export stays until
     the purge.
     """
-    from sldprt.assembly import read_assembly, to_stl, to_view
+    from sldprt.assembly import read_assembly
+    from sldprt.assembly_export import to_stl, to_view
 
     if _plan_dans_zip(data):
         voir(job, data)
@@ -548,26 +580,26 @@ def voir_assemblage(job: Job, data: bytes) -> None:
         say("assembly: sldprt.assembly.read_assembly()", "step")
         début = time.monotonic()
         asm = read_assembly(source)
-        for c in asm.composants:
-            etat = " (suppressed)" if c.supprime else " (hidden)" if c.cache else ""
+        for c in asm.components:
+            etat = " (suppressed)" if c.suppressed else " (hidden)" if c.hidden else ""
             triangles = sum(len(f) for f in c.faces)
-            say(f"{c.nom}{etat}: {c.fichier}, {len(c.faces)} faces, "
+            say(f"{c.name}{etat}: {c.file}, {len(c.faces)} faces, "
                 f"{triangles} triangles", "detail")
         # The component list, as the tree gives it: the page groups it
         # into a bill of materials by file.
-        job.composants = [{"nom": c.nom, "fichier": c.fichier, "cache": c.cache,
-                           "supprime": c.supprime,
-                           "hors_nomenclature": c.hors_nomenclature,
-                           "configuration": c.configuration} for c in asm.composants]
+        job.composants = [{"nom": c.name, "fichier": c.file, "cache": c.hidden,
+                           "supprime": c.suppressed,
+                           "hors_nomenclature": c.excluded_from_bom,
+                           "configuration": c.configuration} for c in asm.components]
         job.pieces = _fiches_pieces(asm, fichiers)
-        job.contraintes = [{"nom": c.nom, "type": c.type, "libelle": c.libelle,
-                            "valeur_m": c.valeur_m} for c in asm.contraintes]
-        for motif, n in asm.non_lus.items():
+        job.contraintes = [{"nom": c.name, "type": c.type, "libelle": c.label,
+                            "valeur_m": c.value_m} for c in asm.mates]
+        for motif, n in asm.unread.items():
             say(f"not shown: {motif}, {n}", "note")
-        vue = to_view(asm)
+        vue = pour_la_page(to_view(asm))
         if fichiers:
             _annotations_assemblage(job, asm, fichiers, vue)
-        say(f"{len(asm.composants)} component(s) read in "
+        say(f"{len(asm.components)} component(s) read in "
             f"{time.monotonic() - début:.1f} s (SolidWorks display mesh, "
             "not the exact geometry)", "ok")
         job.vue = json.dumps(vue).encode()
@@ -643,7 +675,7 @@ def lire_esquisses(job: Job) -> list[dict] | None:
         from sldprt import sketch_view
 
         lecture = sketch_view.read(job.source)
-        liste = sketch_view.strokes(lecture)
+        liste = pour_la_page(sketch_view.strokes(lecture))
     except Exception as échec:
         say(f"sketches not read: {type(échec).__name__}: {échec}", "note")
         return None
@@ -700,17 +732,17 @@ def _esquisses_dans_la_vue(job: Job, vue: dict) -> None:
 
 def lire_pmi(job: Job) -> list[dict] | None:
     """The uploaded part's DimXpert annotations, placed on their features
-    (:func:`sldprt.dimxpert.pmi_en_vue`, mm in the model), under Pyodide
+    (:func:`sldprt.dimxpert.pmi_for_view`, mm in the model), under Pyodide
     too. ``None`` when there are none: a read error does not break the
     view."""
     say = job.journal.say
     if job.source is None or job.source.suffix.lower() != ".sldprt":
         return None
     try:
-        from sldprt.dimxpert import lire_dimxpert, pmi_en_vue
+        from sldprt.dimxpert import pmi_for_view, read_dimxpert
 
-        liste = pmi_en_vue(job.source)
-        total = sum(len(d.annotations) for d in lire_dimxpert(job.source)[:1])
+        liste = pour_la_page(pmi_for_view(job.source))
+        total = sum(len(d.annotations) for d in read_dimxpert(job.source)[:1])
     except Exception as échec:
         say(f"PMI: not read — {type(échec).__name__}: {échec}", "note")
         return None
@@ -2765,7 +2797,7 @@ $("vue-esq").onchange = () => {
 };
 
 // ------------------------------------------------------------ PMI
-// DimXpert annotations (sldprt.dimxpert.pmi_en_vue), drawn on a 2D layer:
+// DimXpert annotations (sldprt.dimxpert.pmi_for_view), drawn on a 2D layer:
 // each leads from its feature's point, by a leader line, to its frame —
 // geometric tolerance and datum in cells, dimension as a label. Those of
 // one feature stack. A click on a frame selects it, and the status line

@@ -9,11 +9,11 @@ import FreeCAD
 FreeCAD.addImportType(
     "SolidWorks part, assembly, drawing (*.sldprt *.sldasm *.slddrw "
     "*.SLDPRT *.SLDASM *.SLDDRW)",
-    "importOpenSW",
+    "freecad.OpenSW.importOpenSW",
 )
 # A Parasolid transmit is what a SolidWorks part keeps its bodies in: the same
 # reader opens one saved on its own.
 FreeCAD.addImportType(
     "Parasolid (*.x_t *.x_b *.xmt_txt *.xmt_bin *.X_T *.X_B *.XMT_TXT *.XMT_BIN)",
-    "importOpenSW",
+    "freecad.OpenSW.importOpenSW",
 )

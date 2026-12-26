@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import time
 from decimal import Decimal
 from functools import lru_cache
 
+from ..parasolid import Transmit, TransmitError
 from .binary import Node
 from .edit import WriteError, prepare, renumber
 from .schema import DOUBLES_PER_TYPE, FieldSpec, Schema
@@ -393,4 +395,49 @@ def _same_value(wanted, got) -> bool:
     if {wanted, got} == {0, 63}:
         return True
     return wanted == got
+
+
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = (
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
+
+
+def _transmit_date() -> str:
+    t = time.localtime()
+    return (
+        f"{_DAYS[t.tm_wday]} {_MONTHS[t.tm_mon - 1]} {t.tm_mday:02d} "
+        f"{t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d} {t.tm_year}"
+    )
+
+
+def to_part_transmit(
+    transmit: Transmit,
+    nodes,
+    base,
+    layouts,
+    current,
+    *,
+    key: str = "part",
+    max_node_types: int | None = None,
+) -> str:
+    """The text transmit of a *part*, from the nodes of a partition."""
+    if not max_node_types:
+        raise TransmitError("the source did not declare a node-type maximum")
+    declared = max_node_types
+
+    text = write_transmit(
+        nodes,
+        base,
+        layouts,
+        max_node_types=declared,
+        date=_transmit_date(),
+        modeller_version=transmit.modeller_version or "0",
+        schema_key=transmit.schema_key,
+        key=key,
+        current=current,
+    )
+    verify(text, nodes, base, current, layouts=layouts)
+    return text
 

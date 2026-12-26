@@ -10,9 +10,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from sldprt.container import open_container
-from sldprt.parasolid import is_partition_stream, main_partition, to_part_transmit
+from sldprt.parasolid import is_partition_stream, main_partition
 from sldprt.xt.binary import parse_nodes
 from sldprt.xt.schema import SchemaError, resolve_schemas
+from sldprt.xt.write import to_part_transmit
 
 SCHEMA_ROOT = Path(__file__).resolve().parent.parent / "schemas"
 MAX_EXPORT_NAME_LENGTH = 40

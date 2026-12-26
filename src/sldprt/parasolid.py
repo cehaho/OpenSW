@@ -6,8 +6,9 @@ import re
 import struct
 from dataclasses import dataclass, field
 
-from .carve import carve
-from .container import Container
+from .carve import carve_sections
+from .container import MAX_FILE, Container
+from .properties import active_configuration
 
 BINARY_MAGIC = b"PS"
 
@@ -167,30 +168,42 @@ def is_partition_stream(name: str) -> bool:
 
 
 def main_partition(container: Container) -> Transmit | None:
-    found = configuration_partition(container)
-    return None if found is None else found[1]
+    """The partition of the configuration the part opens in."""
+    found = partitions(container)
+    ident = default_configuration(container, found)
+    return None if ident is None else found[ident]
 
 
-def configuration_partition(container: Container) -> tuple[int, Transmit] | None:
-    """The partition a part is read from, with the id of the configuration
-    it is the geometry of: the first one saved. The others are not read."""
+def default_configuration(container: Container, found: dict[int, Transmit]) -> int | None:
+    """The id of the configuration to read when none is asked for: the
+    active one, or the first saved when the file does not say which it is or
+    did not save its geometry."""
+    active = active_configuration(container)
+    return active if active in found else next(iter(found), None)
+
+
+def partitions(container: Container) -> dict[int, Transmit]:
+    """The geometry of each configuration saved with it, by configuration id."""
+    out: dict[int, Transmit] = {}
     for stream, transmits in extract_transmits(container).items():
         named = _PARTITION_STREAM.search(stream)
         if not named:
             continue
         for transmit in transmits:
             if transmit.guise == "partition":
-                return int(named.group(1)), transmit
-    return None
+                out.setdefault(int(named.group(1)), transmit)
+    return out
 
 
 def extract_transmits(container: Container) -> dict[str, list[Transmit]]:
     out: dict[str, list[Transmit]] = {}
+    left = MAX_FILE
     for blob in container.blobs:
         if not is_partition_stream(blob.name):
             continue
         found = []
-        for region in carve(blob.data, scan_bare=False):
+        for region in carve_sections(blob.data, limit=left):
+            left -= region.size
             if region.data.startswith(BINARY_MAGIC):
                 try:
                     found.append(read_binary_transmit(region.data))
@@ -199,52 +212,3 @@ def extract_transmits(container: Container) -> dict[str, list[Transmit]]:
         if found:
             out[blob.name] = found
     return out
-
-
-_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-_MONTHS = (
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-)
-
-
-def _transmit_date() -> str:
-    import time
-
-    t = time.localtime()
-    return (
-        f"{_DAYS[t.tm_wday]} {_MONTHS[t.tm_mon - 1]} {t.tm_mday:02d} "
-        f"{t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d} {t.tm_year}"
-    )
-
-
-def to_part_transmit(
-    transmit: Transmit,
-    nodes,
-    base,
-    layouts,
-    current,
-    *,
-    key: str = "part",
-    max_node_types: int | None = None,
-) -> str:
-    from .xt.write import verify, write_transmit
-
-    if not max_node_types:
-        raise TransmitError("the source did not declare a node-type maximum")
-    declared = max_node_types
-
-    text = write_transmit(
-        nodes,
-        base,
-        layouts,
-        max_node_types=declared,
-        date=_transmit_date(),
-        modeller_version=transmit.modeller_version or "0",
-        schema_key=transmit.schema_key,
-        key=key,
-        current=current,
-    )
-    verify(text, nodes, base, current, layouts=layouts)
-    return text
-

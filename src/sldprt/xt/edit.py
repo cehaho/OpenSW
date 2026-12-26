@@ -529,7 +529,7 @@ class _Chains:
         return 0
 
     def applied(self, nodes: list[Node]) -> list[Node]:
-        def avec_changements(node: Node) -> Node:
+        def with_changes(node: Node) -> Node:
             change = self.changed.get(node.index)
             if not change:
                 return node
@@ -537,8 +537,8 @@ class _Chains:
             values.update(change)
             return rebuild(node, values)
 
-        return [avec_changements(n) for n in nodes] + [
-            avec_changements(n) for n in self.born
+        return [with_changes(n) for n in nodes] + [
+            with_changes(n) for n in self.born
         ]
 
 
@@ -661,8 +661,8 @@ def mark_as_multi_body(nodes: list[Node], root: int) -> list[Node]:
 
     node_id = (chains.value(root, "highest_node_id") or 0) + 1
     chains.set(root, "highest_node_id", node_id)
-    valeurs = dict(kind.values)
-    valeurs.update(
+    new_values = dict(kind.values)
+    new_values.update(
         node_id=node_id,
         definition=def_index,
         owner=root,
@@ -677,14 +677,14 @@ def mark_as_multi_body(nodes: list[Node], root: int) -> list[Node]:
             node_type=kind.node_type,
             name=kind.name,
             index=attribute_index,
-            values=valeurs,
+            values=new_values,
         )
     )
     chains.set(root, "attributes_features", attribute_index)
 
     width = len(block_model.values.get("entries") or []) or 1
-    valeurs = dict(block_model.values)
-    valeurs.update(
+    new_values = dict(block_model.values)
+    new_values.update(
         entries=[attribute_index] + [0] * (width - 1),
         n_entries=1,
         next_block=0,
@@ -694,11 +694,11 @@ def mark_as_multi_body(nodes: list[Node], root: int) -> list[Node]:
             node_type=block_model.node_type,
             name=block_model.name,
             index=block_index,
-            values=valeurs,
+            values=new_values,
         )
     )
-    valeurs = dict(listing_model.values)
-    valeurs.update(
+    new_values = dict(listing_model.values)
+    new_values.update(
         list_block=block_index,
         list_length=1,
         finger_index=1,
@@ -710,7 +710,7 @@ def mark_as_multi_body(nodes: list[Node], root: int) -> list[Node]:
             node_type=listing_model.node_type,
             name=listing_model.name,
             index=listing_index,
-            values=valeurs,
+            values=new_values,
         )
     )
     chains.set(root, "attribute_chains", listing_index)
@@ -718,10 +718,10 @@ def mark_as_multi_body(nodes: list[Node], root: int) -> list[Node]:
 
 
 def _fitted(mask: tuple[int, ...], template: Node, field: str = "legal_owners") -> list[int]:
-    porte = template.values.get(field)
-    if not isinstance(porte, (list, tuple)):
+    slots = template.values.get(field)
+    if not isinstance(slots, (list, tuple)):
         return list(mask)
-    width = len(porte)
+    width = len(slots)
     if not width or width >= len(mask):
         return list(mask) + [0] * (max(width, len(mask)) - len(mask))
     if any(mask[width:]):

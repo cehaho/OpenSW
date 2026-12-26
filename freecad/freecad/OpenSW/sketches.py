@@ -21,9 +21,8 @@ from __future__ import annotations
 import itertools
 import math
 
-import Part
-
 import FreeCAD
+import Part
 from FreeCAD import Vector
 
 from .importer import listed, paint, warn
@@ -186,9 +185,10 @@ class Flat:
 # --------------------------------------------------------------------------
 
 
-def read(path):
-    """The sketches of the part at *path* — the reader's own ``Reading``."""
-    return sv.read(path)
+def read(path, configuration=None):
+    """The sketches of the part at *path*, as they are in *configuration*
+    (by default the one it opens in) — the reader's own ``Reading``."""
+    return sv.read(path, configuration)
 
 
 def label(sketch) -> str:

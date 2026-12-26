@@ -1,0 +1,39 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tools tests freecad
+      - run: python -m unittest discover -s tests -v
+
+  freecad:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        freecad: ["26.3", "1.0.0"]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install FreeCAD ${{ matrix.freecad }} from conda-forge
+        run: >
+          "$CONDA/bin/conda" create --quiet --yes --prefix "$RUNNER_TEMP/freecad"
+          --override-channels --channel conda-forge
+          "freecad=${{ matrix.freecad }}" olefile defusedxml
+      - name: Open the sample files in it
+        run: python3 tests/run_in_freecad.py "$RUNNER_TEMP/freecad/bin/freecadcmd"

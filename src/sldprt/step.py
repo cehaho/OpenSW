@@ -719,13 +719,13 @@ def _on_a_blend(model, surface, depth=0) -> bool:
 def _on_the_vertices(poles, ends):
     if ends is None or ends[0] is None or ends[1] is None:
         return poles
-    premier, dernier = ends
-    droit = math.dist(poles[0], premier) + math.dist(poles[-1], dernier)
-    inverse = math.dist(poles[0], dernier) + math.dist(poles[-1], premier)
-    if inverse < droit:
-        premier, dernier = dernier, premier
+    first, last = ends
+    forward = math.dist(poles[0], first) + math.dist(poles[-1], last)
+    inverse = math.dist(poles[0], last) + math.dist(poles[-1], first)
+    if inverse < forward:
+        first, last = last, first
     poles = [list(p) for p in poles]
-    poles[0], poles[-1] = list(premier), list(dernier)
+    poles[0], poles[-1] = list(first), list(last)
     return poles
 
 

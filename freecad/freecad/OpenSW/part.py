@@ -12,9 +12,8 @@ way: it is those bodies and nothing else, so it has no sketches.
 
 from __future__ import annotations
 
-import Part
-
 import FreeCAD
+import Part
 
 from . import sketches
 from .importer import group, insert_step, listed, say, warn
@@ -36,8 +35,8 @@ def write_step(path, target) -> str:
     others = [c for c in model.configurations if c != model.configuration]
     if others:
         read = f'"{model.configuration}"' if model.configuration else "one"
-        warn(f"{path.name}: {len(model.configurations)} configurations, only {read} read — "
-             f"not read: {listed(others)}")
+        warn(f"{path.name}: {len(model.configurations)} configurations, {read} imported — "
+             f"not imported: {listed(others)}")
     told = f"{report.bodies} solid bodies"
     if report.sheets:
         told += f", {report.sheets} surface bodies"

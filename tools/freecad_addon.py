@@ -7,10 +7,11 @@
 The folder is what FreeCAD loads: copy it into FreeCAD's ``Mod`` directory,
 or publish it as the addon's repository.
 
-- ``Init.py``, ``importOpenSW.py``, ``package.xml`` and ``opensw_fc/`` come
-  from ``freecad/``, unchanged;
-- ``opensw_fc/sldprt/`` is ``src/sldprt``, unchanged: it only imports itself
-  relatively, so it runs under another package name;
+- ``package.xml``, ``README.md``, the icon and ``freecad/OpenSW/`` come from
+  ``freecad/``, unchanged;
+- ``freecad/OpenSW/sldprt/`` is ``src/sldprt``, less the modules the addon
+  does not use (:data:`LEFT_OUT`): it only imports itself relatively, so it
+  runs under another package name;
 - ``LICENSE``, ``NOTICE`` and ``SECURITY.md`` are the repository's;
 - ``version.txt``: the commit it all comes from.
 """
@@ -26,6 +27,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "freecad"
 READER = ROOT / "src" / "sldprt"
+PACKAGE = Path("freecad") / "OpenSW"
+#: The reader's modules that serve the command line and the web page only:
+#: writing Parasolid, SVG, DXF and STL, and reading DimXpert annotations.
+LEFT_OUT = ("dimxpert.py", "assembly_export.py", "drawing_export.py",
+            "xt/write.py", "xt/edit.py")
+#: What an earlier build wrote, and this one replaces (or, for the names of
+#: versions up to 0.2.0, removes).
+WRITTEN = ("freecad", "package.xml", "README.md", "icon.svg", "LICENSE", "NOTICE",
+           "SECURITY.md", "version.txt", "opensw_fc", "Init.py", "importOpenSW.py")
 SKIPPED = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
@@ -41,15 +51,17 @@ def build(out: Path) -> list[Path]:
     """Write the addon into *out*, replacing what the build wrote there
     before; anything else in *out* (a ``.git``) is left alone."""
     out.mkdir(parents=True, exist_ok=True)
-    for old in ("opensw_fc", "Init.py", "importOpenSW.py", "package.xml", "README.md",
-                "LICENSE", "NOTICE", "SECURITY.md", "version.txt"):
+    for old in WRITTEN:
         target = out / old
         if target.is_dir():
             shutil.rmtree(target)
         elif target.exists():
             target.unlink()
     shutil.copytree(SOURCE, out, ignore=SKIPPED, dirs_exist_ok=True)
-    shutil.copytree(READER, out / "opensw_fc" / "sldprt", ignore=SKIPPED)
+    reader = out / PACKAGE / "sldprt"
+    shutil.copytree(READER, reader, ignore=SKIPPED)
+    for name in LEFT_OUT:
+        (reader / name).unlink()
     for name in ("LICENSE", "NOTICE", "SECURITY.md"):
         shutil.copyfile(ROOT / name, out / name)
     (out / "version.txt").write_text(commit() + "\n", encoding="utf-8", newline="\n")

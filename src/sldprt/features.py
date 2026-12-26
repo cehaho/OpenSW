@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from xml.etree import ElementTree
 
 from .carve import carve_sections
 from .container import Container
+from .xml import ParseError, parse
 
 #: Introduces an MFC ``CString``: length, then UTF-16LE.
 _UTF16_INTRO = b"\xff\xfe\xff"
@@ -105,7 +105,11 @@ def _payload_any(container: Container, suffix: str) -> tuple[str, bytes] | None:
 def tree_stream(container: Container) -> tuple[str, bytes] | None:
     """The stream that carries the tree in display order:
     ``Config-N-ResolvedFeatures``, or ``Contents/Config-N`` in old saves
-    that do not have it."""
+    that do not have it. Each configuration has its own:
+    ``container.configuration`` says which."""
+    if container.configuration is not None:
+        stem = f"Contents/Config-{container.configuration}"
+        return _payload(container, f"{stem}-ResolvedFeatures") or _payload(container, stem)
     found = _payload_any(container, "-ResolvedFeatures")
     if found is not None:
         return found
@@ -137,8 +141,8 @@ def parse_keywords(xml: bytes) -> list[Keyword]:
     if start < 0:
         return []
     try:
-        root = ElementTree.fromstring(xml[start:])
-    except ElementTree.ParseError as exc:
+        root = parse(xml[start:])
+    except ParseError as exc:
         raise ValueError(f"unreadable KeyWords index: {exc}") from exc
 
     out: list[Keyword] = []

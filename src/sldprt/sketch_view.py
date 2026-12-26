@@ -30,6 +30,7 @@ from pathlib import Path
 from .container import open_container
 from .features import END_TAG, document_version, read_keywords, tree_stream
 from .instances import instances as read_instances
+from .load import configuration_id
 from .nodes import (
     _regions,
     closes_folder,
@@ -604,10 +605,12 @@ class Reading:
     unread: dict[str, str] = field(default_factory=dict)
 
 
-def read(part) -> Reading:
-    """Read the sketches of ``part`` (a ``.SLDPRT`` path)."""
+def read(part, configuration: str | None = None) -> Reading:
+    """Read the sketches of ``part`` (a ``.SLDPRT`` path), as they are in
+    ``configuration`` (by default, the one the part opens in)."""
     part = Path(part)
     container = open_container(part)
+    container.configuration = configuration_id(container, configuration)
     nodes = tree(container)
     found_sketches = sketches(nodes)
     thirds: dict[str, dict[int, tuple]] = {}
@@ -640,9 +643,9 @@ def _walk(reading: Reading, drawing, layer) -> int:
 
 
 def strokes(reading) -> list[dict]:
-    """Each sketch placed in the model, as 3D strokes (mm): ``trait`` and
-    ``construction``, flat x, y, z lists of segment ends; ``nom``, ``3d``
-    and ``fonction`` (the absorbing feature, or ``None``). ``reading`` is a
+    """Each sketch placed in the model, as 3D strokes (mm): ``line`` and
+    ``construction``, flat x, y, z lists of segment ends; ``name``, ``3d``
+    and ``feature`` (the absorbing feature, or ``None``). ``reading`` is a
     :class:`Reading` or a part path."""
     if not isinstance(reading, Reading):
         reading = read(reading)
@@ -650,9 +653,9 @@ def strokes(reading) -> list[dict]:
     for e in reading.sketches:
         st = Strokes()
         _walk(Reading(reading.name, [e], reading.thirds), st,
-              lambda _e, s: "construction" if s["construction"] else "trait")
-        out.append({"nom": e["name"], "3d": e["3d"], "fonction": e["feature"],
-                    "trait": st.by_layer.get("trait", []),
+              lambda _e, s: "construction" if s["construction"] else "line")
+        out.append({"name": e["name"], "3d": e["3d"], "feature": e["feature"],
+                    "line": st.by_layer.get("line", []),
                     "construction": st.by_layer.get("construction", [])})
     return out
 

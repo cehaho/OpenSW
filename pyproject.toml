@@ -9,7 +9,7 @@ description = "Convert SolidWorks part files to Parasolid and STEP without Solid
 requires-python = ">=3.10"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE", "NOTICE"]
-dependencies = ["olefile>=0.47"]
+dependencies = ["olefile>=0.47", "defusedxml>=0.7"]
 
 [project.optional-dependencies]
 dev = ["ruff>=0.5"]

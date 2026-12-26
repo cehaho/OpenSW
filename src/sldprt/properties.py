@@ -42,17 +42,17 @@ import re
 import struct
 import zlib
 from itertools import pairwise
-from xml.etree import ElementTree
 
 from .container import Container
+from .xml import ParseError, parse
 
 #: The summary: our key, the name SolidWorks writes.
-RESUME = {
-    "titre": "SW-Title",
-    "sujet": "SW-Subject",
-    "auteur": "SW-Author",
-    "mots_cles": "SW-Keywords",
-    "commentaires": "SW-Comments",
+SUMMARY = {
+    "title": "SW-Title",
+    "subject": "SW-Subject",
+    "author": "SW-Author",
+    "keywords": "SW-Keywords",
+    "comments": "SW-Comments",
 }
 #: The unnamed entry that holds a linked property's expression.
 _EXPRESSION = 1 << 24
@@ -64,8 +64,8 @@ _DATE = "64"
 #: the last two stay unnamed. The inertia is about the centre of mass, in
 #: model axes: Lxx Lyy Lzz Lxy Lxz Lyz, in kg·m², the products with the
 #: sign of the SolidWorks API (``GetMomentOfInertia(0)``).
-MASSE = {"centre_m": slice(0, 3), "volume_m3": 3, "aire_m2": 4, "masse_kg": 5,
-         "inertie_kg_m2": slice(6, 12)}
+MASS = {"centre_m": slice(0, 3), "volume_m3": 3, "area_m2": 4, "mass_kg": 5,
+         "inertia_kg_m2": slice(6, 12)}
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -80,8 +80,8 @@ def _xml(container: Container, name: str):
     if blob is None:
         return None
     try:
-        return ElementTree.fromstring(bytes(blob.data))
-    except ElementTree.ParseError:
+        return parse(bytes(blob.data))
+    except ParseError:
         return None
 
 
@@ -111,7 +111,7 @@ def properties(root) -> list[dict]:
                 fp = prop.find("FPVals")
                 if fp is not None:
                     value = _text(fp)
-            out.append({"nom": name, "valeur": value, "type": prop.get("TypeID"),
+            out.append({"name": name, "value": value, "type": prop.get("TypeID"),
                         "pid": pid})
     for p in out:
         p["expression"] = expressions.get(p.pop("pid"))
@@ -130,8 +130,8 @@ def _dates(container: Container) -> dict[str, str]:
     if root is None:
         return {}
     out = {}
-    for key, path in (("cree", "dcterms:created"), ("enregistre", "dcterms:modified"),
-                      ("enregistre_par", "dc:lastModifiedBy")):
+    for key, path in (("created", "dcterms:created"), ("saved", "dcterms:modified"),
+                      ("saved_by", "dc:lastModifiedBy")):
         e = root.find(path, _NS_CORE)
         if e is not None and e.text:
             out[key] = e.text
@@ -148,28 +148,28 @@ def _materials(container: Container) -> dict[str, dict]:
     # The declaration names an encoding the string no longer has.
     text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text)
     try:
-        root = ElementTree.fromstring(text)
-    except ElementTree.ParseError:
+        root = parse(text)
+    except ParseError:
         return {}
     by_name = {}
     for m in root.iter("material"):
         physical = {}
         for p in m.findall("physicalproperties/*"):
-            physical[p.tag] = {"nom": p.get("displayname"), "valeur": p.get("value")}
+            physical[p.tag] = {"name": p.get("displayname"), "value": p.get("value")}
         by_name[m.get("name")] = physical
     out = {}
     for c in root.iter("configuration"):
         library, _, rest = (c.get("material") or "").partition("|")
         name = rest.rsplit("|", 1)[0] if "|" in rest else rest
-        out[c.get("name")] = {"nom": name, "base": library,
-                              "physiques": by_name.get(f"{library}|{name}", {})}
+        out[c.get("name")] = {"name": name, "base": library,
+                              "physical": by_name.get(f"{library}|{name}", {})}
     return out
 
 
 def _mass(values: str) -> dict:
     numbers = [float(x) for x in values.split(",")]
-    out = {key: numbers[r] for key, r in MASSE.items()}
-    out["autres"] = numbers[12:]
+    out = {key: numbers[r] for key, r in MASS.items()}
+    out["others"] = numbers[12:]
     return out
 
 
@@ -193,7 +193,7 @@ def linked_texts(container: Container) -> list[dict]:
     for (_, end, text), (start, _, value) in pairwise(strings):
         if text.startswith("$PRP") and start == end and value and (text, value) not in seen:
             seen.add((text, value))
-            out.append({"expression": text, "valeur": value})
+            out.append({"expression": text, "value": value})
     return out
 
 
@@ -228,7 +228,7 @@ def dimensions(container: Container) -> dict:
     carry a two-byte class reference, followed by the same two bytes as the
     first after its class name. A tolerance is read only when written with
     its class name; those with a reference only are counted in
-    ``non_lues``."""
+    ``unread``."""
     blob = container.get("Contents/Definition")
     return dimensions_in(blob.data if blob is not None else b"")
 
@@ -238,7 +238,7 @@ def dimensions_in(data: bytes) -> dict:
     a drawing's, or an assembly's mate distances. A radius or diameter
     dimension is a length holding the value shown (the diameter for a Ø
     dimension); its symbol is in the displayed text."""
-    out = {"cotes": [], "non_lues": 0}
+    out = {"dimensions": [], "unread": 0}
     starts = []
     # The two bytes after the class name are not the class's own: they come
     # before every named object of the stream (a dimension, but also "Blocks"
@@ -248,7 +248,7 @@ def dimensions_in(data: bytes) -> dict:
     # we take the first reference after the class name that was not seen
     # before it and whose body is a parameter's.
     defined = sorted((i, cls, kind)
-                     for cls, kind in ((_LENGTH_CLASS, "longueur"), (_ANGLE_CLASS, "angle"))
+                     for cls, kind in ((_LENGTH_CLASS, "length"), (_ANGLE_CLASS, "angle"))
                      if (i := data.find(cls)) >= 0)
     taken = set()
     for i, cls, kind in defined:
@@ -271,7 +271,7 @@ def dimensions_in(data: bytes) -> dict:
         name, value, end = read
         if kind == "angle":
             # An angle's tolerance is not measured: not read.
-            out["cotes"].append({"nom": name, "genre": "angle", "valeur_rad": value,
+            out["dimensions"].append({"name": name, "kind": "angle", "value_rad": value,
                                  "tolerance": None})
             continue
         tolerance = None
@@ -279,12 +279,12 @@ def dimensions_in(data: bytes) -> dict:
             t = end + 1 + len(_TOLERANCE_CLASS)
             kind = int.from_bytes(data[t:t + 4], "little")
             upper, lower = struct.unpack_from("<2d", data, t + 8)
-            tolerance = {"type": kind, "haut_m": upper, "bas_m": lower}
+            tolerance = {"type": kind, "upper_m": upper, "lower_m": lower}
         elif data[end + 2] & 0x80 and data[end + 3:end + 11].count(0) >= 7:
             # A reference followed by a type and zeros: likely a tolerance
             # already named earlier, which is not followed.
-            out["non_lues"] += 1
-        out["cotes"].append({"nom": name, "genre": "longueur", "valeur_m": value,
+            out["unread"] += 1
+        out["dimensions"].append({"name": name, "kind": "length", "value_m": value,
                              "tolerance": tolerance})
     return out
 
@@ -370,7 +370,7 @@ _UTF16 = b"\xff\xfe\xff"
 
 
 def sheets(container: Container) -> list[dict]:
-    """``[{"nom", "png"}]``: a drawing's sheets and the image SolidWorks
+    """``[{"name", "png"}]``: a drawing's sheets and the image SolidWorks
     keeps of each, ``None`` when it has none.
 
     ``SheetPreviews/SheetNames``: a u16, the number of sheets, then their
@@ -390,7 +390,7 @@ def sheets(container: Container) -> list[dict]:
         name = d[at + 4 : end].decode("utf-16-le", "replace")
         image = container.get(f"Images/Sheet_{n}")
         png = image.data if image is not None and image.data[:8] == PNG_SIGNATURE else None
-        out.append({"nom": name, "png": png})
+        out.append({"name": name, "png": png})
         at = end
     return out
 
@@ -406,6 +406,17 @@ def configuration_names(container: Container) -> list[tuple[int, str]]:
             if (e.get("swID") or "").isdigit()]
 
 
+def active_configuration(container: Container) -> int | None:
+    """The id of the configuration SolidWorks saved the part in, and opens it
+    in: the one ``swMostRecentConfiguration`` marks."""
+    root = _xml(container, "swXmlContents/Features")
+    if root is None:
+        return None
+    marked = [e.get("swID") or "" for e in root.iter(f"{{{_NS_SW}}}swConfiguration")
+              if e.get("swMostRecentConfiguration") == "YES"]
+    return int(marked[0]) if len(marked) == 1 and marked[0].isdigit() else None
+
+
 def read_properties(container: Container) -> dict:
     """Everything the document says about itself, read, never computed."""
     info = _information(container)
@@ -415,26 +426,26 @@ def read_properties(container: Container) -> dict:
     for n, name in configs_found:
         mass = info.get(f"SW-MassProp-Config-{n}")
         configs.append({
-            "nom": name,
-            "proprietes": properties(_xml(container, f"docProps/Config-{n}-Properties.xml")),
+            "name": name,
+            "properties": properties(_xml(container, f"docProps/Config-{n}-Properties.xml")),
             # Was this configuration's geometry saved in the file?
-            "geometrie": f"Contents/Config-{n}-Partition" in streams,
-            "masse": _mass(mass) if mass else None,
+            "geometry": f"Contents/Config-{n}-Partition" in streams,
+            "mass": _mass(mass) if mass else None,
         })
     materials = _materials(container)
     for c in configs:
-        c["materiau"] = materials.get(c["nom"])
+        c["material"] = materials.get(c["name"])
     preview = container.get("PreviewPNG")
     png = bytes(preview.data) if preview is not None else b""
     legacy = container.get("Preview")
     return {
-        "resume": {key: info.get(name, "") for key, name in RESUME.items()},
+        "summary": {key: info.get(name, "") for key, name in SUMMARY.items()},
         **_dates(container),
-        "proprietes": properties(_xml(container, "docProps/custom.xml")),
+        "properties": properties(_xml(container, "docProps/custom.xml")),
         "configurations": configs,
-        "cotes": dimensions(container)["cotes"],
-        "liens": linked_texts(container),
-        "apercu_png": png if png.startswith(PNG_SIGNATURE) else None,
-        "apercu_grand_png": _dib_png(bytes(legacy.data)) if legacy is not None else None,
-        "feuilles": sheets(container),
+        "dimensions": dimensions(container)["dimensions"],
+        "links": linked_texts(container),
+        "preview_png": png if png.startswith(PNG_SIGNATURE) else None,
+        "large_preview_png": _dib_png(bytes(legacy.data)) if legacy is not None else None,
+        "sheets": sheets(container),
     }

@@ -2,21 +2,22 @@
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>OpenSW</name>
   <description>Open SolidWorks parts, assemblies and drawings (.SLDPRT, .SLDASM, .SLDDRW) and Parasolid files (.x_t, .x_b) without SolidWorks: exact B-rep geometry, colours and sketches.</description>
-  <version>0.2.0</version>
-  <date>2026-12-26</date>
+  <version>0.2.1</version>
+  <date>2026-12-28</date>
   <maintainer email="info@cehaho.com">cehaho</maintainer>
   <license file="LICENSE">AGPL-3.0-only</license>
   <url type="repository" branch="main">https://github.com/cehaho/OpenSW-FreeCAD</url>
-  <url type="bugtracker">https://github.com/cehaho/OpenSW-FreeCAD/issues</url>
+  <url type="bugtracker">https://github.com/cehaho/OpenSW/issues</url>
   <url type="readme">https://raw.githubusercontent.com/cehaho/OpenSW-FreeCAD/main/README.md</url>
   <icon>icon.svg</icon>
 
   <content>
     <other>
-      <!-- An importer, not a workbench: Init.py registers the file types. -->
+      <!-- An importer, not a workbench: freecad/OpenSW/init.py registers the file types. -->
       <name>OpenSW importer</name>
       <freecadmin>1.0.0</freecadmin>
       <depend type="python">olefile</depend>
+      <depend type="python">defusedxml</depend>
       <tag>import</tag>
       <tag>solidworks</tag>
       <tag>sldprt</tag>

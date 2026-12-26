@@ -40,6 +40,47 @@ class ContainerError(Exception):
     pass
 
 
+#: What one compressed block, and one whole file, may expand to. A file can
+#: claim far more than it holds; the largest part measured (70 MB, 73 bodies)
+#: has a 44 MB block and 90 MB in all.
+MAX_BLOCK = 256 << 20
+MAX_FILE = 1 << 30
+
+
+def too_large(what: str, limit: int) -> ContainerError:
+    return ContainerError(
+        f"refused: {what} expands to more than {limit >> 20} MB, "
+        "the file is damaged or made to use up the memory"
+    )
+
+
+def missing_module(name: str) -> str:
+    return (f"reading this file needs the Python module {name}: FreeCAD's Addon "
+            f"Manager installs it with the addon (outside FreeCAD: pip install {name})")
+
+
+def inflate(data: bytes, declared: int, *, raw: bool = False) -> bytes | None:
+    """*data* decompressed, or ``None`` when it is not a whole stream of
+    *declared* bytes. Never more than :data:`MAX_BLOCK`: past it, refused."""
+    inflater = zlib.decompressobj(-15 if raw else 15)
+    try:
+        out = inflater.decompress(data, min(declared, MAX_BLOCK) + 1)
+    except zlib.error:
+        return None
+    if len(out) > MAX_BLOCK:
+        raise too_large("a compressed block", MAX_BLOCK)
+    if len(out) != declared:
+        return None
+    if not inflater.eof:
+        # The limit was reached exactly: the end mark may still be unread.
+        try:
+            if inflater.decompress(inflater.unconsumed_tail, 1) or not inflater.eof:
+                return None
+        except zlib.error:
+            return None
+    return out
+
+
 def detect_container(data: bytes) -> str:
     if data.startswith(OLE2_MAGIC):
         return "cfb"
@@ -54,16 +95,19 @@ def read_cfb(path: Path, wanted: Callable[[str], bool] | None = None) -> list[Bl
     try:
         import olefile
     except ImportError as exc:  # pragma: no cover - environment dependent
-        raise ContainerError(
-            "reading a CFB .SLDPRT needs olefile (pip install olefile)"
-        ) from exc
+        raise ContainerError(missing_module("olefile")) from exc
 
     blobs: list[Blob] = []
+    total = 0
     with olefile.OleFileIO(str(path)) as ole:
         for parts in ole.listdir(streams=True, storages=False):
             name = "/".join(parts)
             if wanted is not None and not wanted(name):
                 continue
+            # Streams may share sectors: together they can exceed the file.
+            total += ole.get_size(parts)
+            if total > MAX_FILE:
+                raise too_large("the file", MAX_FILE)
             with ole.openstream(parts) as stream:
                 blobs.append(Blob(name=name, data=stream.read(), origin="cfb"))
     return blobs
@@ -95,7 +139,7 @@ def _try_block(data: bytes, off: int, *, key: int = 4) -> MarkerSite | None:
     uncomp_sz = _u32le(data, off + 18)
     pre_sz = _u32le(data, off + 22)
 
-    if pre_sz > 4096 or comp_sz > len(data) or uncomp_sz > (1 << 31):
+    if pre_sz > 4096 or comp_sz > len(data):
         return None
     body = off + BLOCK_HEADER_SIZE
     end = body + pre_sz + comp_sz
@@ -103,12 +147,8 @@ def _try_block(data: bytes, off: int, *, key: int = 4) -> MarkerSite | None:
         return None
 
     payload = data[body + pre_sz : end]
-    try:
-        inflater = zlib.decompressobj(-15)
-        raw = inflater.decompress(payload, uncomp_sz + 1)
-    except zlib.error:
-        return None
-    if len(raw) != uncomp_sz or not inflater.eof or zlib.crc32(raw) != crc:
+    raw = inflate(payload, uncomp_sz, raw=True)
+    if raw is None or zlib.crc32(raw) != crc:
         return None
 
     name = nibble_swap(data[body : body + pre_sz], key=key).decode("latin-1")
@@ -172,6 +212,7 @@ def name_key(data: bytes) -> int:
 def scan_markers(data: bytes) -> list[MarkerSite]:
     key = name_key(data)
     sites: list[MarkerSite] = []
+    total = 0
     off = data.find(BLOCK_MARKER)
     while off != -1:
         site = (
@@ -180,6 +221,10 @@ def scan_markers(data: bytes) -> list[MarkerSite]:
             or MarkerSite(offset=off, kind="unknown")
         )
         sites.append(site)
+        if site.kind == "block":
+            total += site.detail["uncomp_sz"]
+            if total > MAX_FILE:
+                raise too_large("the file", MAX_FILE)
         resume = site.end if site.kind == "block" else off + len(BLOCK_MARKER)
         off = data.find(BLOCK_MARKER, resume)
     return sites
@@ -208,6 +253,9 @@ class Container:
     blobs: list[Blob]
     markers: list[MarkerSite] = field(default_factory=list)
     file_size: int = 0
+    #: The id of the configuration whose tree is read (``Config-<id>-…``);
+    #: ``None``: the first one saved.
+    configuration: int | None = None
 
     def get(self, name: str) -> Blob | None:
         for blob in self.blobs:
