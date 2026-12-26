@@ -55,8 +55,8 @@ and restart FreeCAD. FreeCAD 1.0 or later.
 
 Version 0.2.0 was tested on Linux with FreeCAD **26.3**, 1.1.3 and 1.0.0
 (conda-forge builds): parts, assemblies, a drawing and a Parasolid file gave
-the same solids, volumes and sketches on all three. It has not been tested on
-macOS, nor with 26.3 on Windows.
+the same solids, volumes and sketches on all three. On Windows, a part and an
+assembly were opened with 26.3. It has not been tested on macOS.
 
 The only dependency is the Python module `olefile`, which FreeCAD's own
 builds ship. Nothing else is installed, no second OpenCASCADE is loaded.
