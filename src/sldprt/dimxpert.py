@@ -144,7 +144,7 @@ class _Reader:
     def entity(self) -> Entity:
         start = self.at
         if (word := self.string()) != "Entity":
-            raise DimXpertError(f"« Entity » expected at {start}, read {word!r}")
+            raise DimXpertError(f"'Entity' expected at {start}, read {word!r}")
         e = Entity(self.string(), self.string(), self.i32())
         while (section := self.string()) != "EndEntity":
             n = self.i32()
@@ -169,7 +169,7 @@ class _Reader:
             else:
                 raise DimXpertError(f"unknown section {section!r} at {self.at}")
             if (end := self.string()) != "End" + section:
-                raise DimXpertError(f"« End{section} » expected at {self.at}, read {end!r}")
+                raise DimXpertError(f"'End{section}' expected at {self.at}, read {end!r}")
         return e
 
 

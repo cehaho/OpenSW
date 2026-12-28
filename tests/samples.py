@@ -68,6 +68,24 @@ def assembly(path: Path, second: str) -> Path:
     return write(path, out)
 
 
+def nested(path: Path, levels: int, *, loop: bool = False) -> Path:
+    """An assembly of *levels* subassemblies, each using the next one twice:
+    2 ** levels parts. ``loop``: the last one uses the first."""
+    place = 'swTransform="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"'
+    files, models = [], []
+    for i in range(levels):
+        files.append(f'<swFile id="f{i}" swDocType="ASSEMBLY" swPath="{i}.SLDASM"/>')
+        after = "m0" if loop and i == levels - 1 else f"m{i + 1}"
+        models.append(f'<swModel id="m{i}" swFileRef="f{i}">' + "".join(
+            f'<swReference swName="s" swReferenceNumber="{n}" swModelRef="{after}" {place}/>'
+            for n in (1, 2)) + "</swModel>")
+    files.append(f'<swFile id="f{levels}" swDocType="PART" swPath="cube.SLDPRT"/>')
+    models.append(f'<swModel id="m{levels}" swFileRef="f{levels}"/>')
+    return write(path, {"swXmlContents/COMPINSTANCETREE": (
+        '<swSolidWorks xmlns="http://www.solidworks.com/sw2003/schema">'
+        + "".join(files + models) + "</swSolidWorks>").encode()})
+
+
 def older(path: Path, name: str = "cube.SLDPRT") -> Path:
     """The sample *name*, stamped as saved before the sketches read."""
     return write(path, {n.replace("_MO_VERSION_19000", "_MO_VERSION_10000"): d

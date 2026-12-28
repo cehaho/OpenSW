@@ -24,6 +24,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from struct import unpack_from
+from xml.etree import ElementTree
 
 from .container import Container, open_container
 from .xml import parse
@@ -36,6 +37,13 @@ STRIPS = (4, 8, 2)
 #: Header of a vertex or normal array: ``[12][0x64][2][n]`` then ``n``
 #: ``f32`` triplets (12 is a triplet's size in bytes).
 POINTS = (12, 0x64, 2)
+
+
+#: Limits on what a small file can unfold into: a subassembly is written once
+#: and used many times, so a few nested ones can stand for billions of parts.
+MAX_COMPONENTS = 100_000
+MAX_DEPTH = 100
+MAX_NAME = 4096
 
 
 @dataclass
@@ -128,16 +136,26 @@ def _tree(xml: bytes) -> list[Component]:
         raise AssemblyError("no ASSEMBLY file in the tree")
     # The assembly's model points to its file and holds references; a
     # subassembly has its own.
-    def model_of(file_id):
-        return next((m for m in models.values()
-                     if m.get("swFileRef") == file_id
-                     and m.find(f"{NS}swReference") is not None), None)
+    with_references: dict[str | None, ElementTree.Element] = {}
+    for m in models.values():
+        if m.find(f"{NS}swReference") is not None:
+            with_references.setdefault(m.get("swFileRef"), m)
+    model_of = with_references.get
 
     out: list[Component] = []
+    used = 0
 
-    def descend(model, parent, prefix, hidden, suppressed):
+    def descend(model, parent, prefix, hidden, suppressed, depth=1):
+        nonlocal used
+        if depth > MAX_DEPTH:
+            raise AssemblyError(f"subassemblies nested more than {MAX_DEPTH} deep, not read")
         for ref in model.findall(f"{NS}swReference"):
+            used += 1
+            if used > MAX_COMPONENTS:
+                raise AssemblyError(f"more than {MAX_COMPONENTS} components, not read")
             name = f"{ref.get('swName')}-{ref.get('swReferenceNumber')}"
+            if len(prefix) + len(name) > MAX_NAME:
+                raise AssemblyError("a component name is too long, not read")
             matrix = _compose(_matrix(ref.get("swTransform")), parent)
             child = models.get(ref.get("swModelRef"))
             file = files.get(child.get("swFileRef")) if child is not None else None
@@ -146,7 +164,7 @@ def _tree(xml: bytes) -> list[Component]:
             if file is not None and file.get("swDocType") == "ASSEMBLY":
                 sub = model_of(file.get("id"))
                 if sub is not None:
-                    descend(sub, matrix, f"{prefix}{name}/", c, s)
+                    descend(sub, matrix, f"{prefix}{name}/", c, s, depth + 1)
                     continue
             path = file.get("swPath", "") if file is not None else ""
             out.append(Component(

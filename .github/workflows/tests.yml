@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        freecad: ["26.3", "1.0.0"]
+        freecad: ["26.3", "1.1.3", "1.0.0"]
     steps:
       - uses: actions/checkout@v7
       - name: Install FreeCAD ${{ matrix.freecad }} from conda-forge
@@ -37,5 +37,9 @@ jobs:
           condarc: |
             channels: [conda-forge]
           create-args: freecad=${{ matrix.freecad }} olefile defusedxml
-      - name: Open the sample files in it
+      - name: Open the sample files, without the window
         run: python3 tests/run_in_freecad.py "$MAMBA_ROOT_PREFIX/envs/freecad/bin/freecadcmd"
+      - name: Install a virtual screen
+        run: sudo apt-get update -q && sudo apt-get install -qy xvfb
+      - name: Open the sample files, with the window
+        run: python3 tests/run_in_freecad.py xvfb-run -a "$MAMBA_ROOT_PREFIX/envs/freecad/bin/freecad"

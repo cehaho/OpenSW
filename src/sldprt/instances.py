@@ -1,6 +1,6 @@
-"""Shared-sketch instances (« X<k> ») read in the tree stream.
+"""Shared-sketch instances (``X<k>``) read in the tree stream.
 
-A sketch reused by a second feature comes back there as « X<k> », a
+A sketch reused by a second feature comes back there as ``X<k>``, a
 ``moProfileFeature_c`` node like the others (even for a 3D sketch). In the
 node's body, counted from the end of its header
 (:attr:`sldprt.nodes.Named.end`):
@@ -52,7 +52,7 @@ class Instance:
     """A shared-sketch instance, as its node writes it."""
 
     name: str
-    #: The written rank: k − 1 for « X<k> ».
+    #: The written rank: k − 1 for ``X<k>``.
     rank: int
     #: The archive reference written in place of the geometry object.
     reference: int
