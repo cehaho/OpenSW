@@ -5,7 +5,7 @@ Open SolidWorks and Parasolid files in FreeCAD — **without SolidWorks**.
 | File | What arrives in FreeCAD |
 |---|---|
 | `.SLDPRT` | The exact bodies (B-rep, from the file's own Parasolid data), one object per body, their colours, and its sketches |
-| `.SLDASM` | The assembly with each instance placed. Exact when the part files sit next to it, in the configuration that is read; otherwise the display mesh the assembly keeps of each part |
+| `.SLDASM` | The assembly with each instance placed. Exact when the part files sit next to it, each instance in its own configuration; otherwise the display mesh the assembly keeps of each part |
 | `.SLDDRW` | Each sheet as flat geometry: lines, arcs, dimensions as drawn, texts, the projected edges of every view |
 | `.x_t`, `.x_b` | A Parasolid file saved by SolidWorks: its exact bodies, one object per body, and their colours |
 
@@ -14,10 +14,12 @@ After installing, SolidWorks and Parasolid files simply show up in
 
 ## What to expect
 
-- **One configuration per part.** A part file keeps the geometry of each saved
-  configuration, and the first one is read: the report view names it when
-  there are others. In an assembly, an instance that uses another
-  configuration arrives as its display mesh, not exact, and is named.
+- **Configurations.** A part opens in the configuration it was saved in, as
+  in SolidWorks; the report view names it, and those left out. In an
+  assembly, each instance gets the geometry of the configuration it uses.
+  SolidWorks does not always save the geometry of every configuration: an
+  instance whose shape is not in the part file arrives as its display mesh,
+  not exact, and is named.
 - **Solids first.** Surface bodies are imported when the part has nothing
   else. Next to a solid they are left out, and counted in the report view; an
   assembly takes solids only.
@@ -53,25 +55,32 @@ left out: bodies, configurations, sketches, curves.
 Addon Manager, or by hand: copy this folder into FreeCAD's `Mod` directory
 and restart FreeCAD. FreeCAD 1.0 or later.
 
-Version 0.2.0 was tested on Linux with FreeCAD **26.3**, 1.1.3 and 1.0.0
-(conda-forge builds): parts, assemblies, a drawing and a Parasolid file gave
-the same solids, volumes and sketches on all three. On Windows, a part and an
-assembly were opened with 26.3. It has not been tested on macOS.
+Version 0.2.1 was tested on Linux with FreeCAD **26.3**, 1.1.3 and 1.0.0
+(conda-forge builds), with and without the window: the bodies, volumes and
+bounding boxes of the test files are those SolidWorks exports. On Windows,
+version 0.2.0 was tried with 26.3. It has not been tested on macOS.
 
-The only dependency is the Python module `olefile`, which FreeCAD's own
-builds ship. Nothing else is installed, no second OpenCASCADE is loaded.
+It needs two small Python modules, `olefile` and `defusedxml`, which the
+Addon Manager installs when FreeCAD does not have them. No second
+OpenCASCADE is loaded.
 
 ## How it works
 
-`opensw_fc/sldprt/` is the reader of the
+`freecad/OpenSW/sldprt/` is the reader of the
 [OpenSW](https://github.com/cehaho/OpenSW) project, in pure Python. It
 decodes the file, writes the geometry as STEP into a temporary folder, and
 FreeCAD's own STEP importer reads it back; sketches, meshes and drawing
 geometry are built directly as FreeCAD objects. Nothing is sent anywhere:
 everything runs in your FreeCAD.
 
-The addon is built from OpenSW (`python tools/freecad_addon.py` there):
-fixes to the reader and to the importer both go to that repository.
+A file is read with limits: one that unpacks to more than 256 MB in one
+stream, or 1 GB in all, is refused with a message.
+
+## Report a problem
+
+In the source project, [OpenSW](https://github.com/cehaho/OpenSW/issues):
+this repository is built from it (`python tools/freecad_addon.py` there), so
+fixes to the reader and to the importer both go there, and so do its tests.
 
 ## Security
 

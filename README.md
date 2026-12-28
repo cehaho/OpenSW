@@ -34,7 +34,7 @@ It is a file reader for interoperability, not a CAD kernel or an API.
 
 | | read | not read |
 |---|---|---|
-| **Part** | the exact solid of the saved configuration (Parasolid B-rep → `.x_t`, STEP), colours, face names | the feature tree (features, equations, history): what you get is the final solid, not how it was built |
+| **Part** | the exact solid of the configuration the part was saved in (Parasolid B-rep → `.x_t`, STEP), colours, face names | the feature tree (features, equations, history): what you get is the final solid, not how it was built |
 | | sketches, placed in the model: shown in the 3D view, exported as a STEP of their curves only | sketch dimensions and relations; sketches of older saves |
 | | DimXpert PMI: dimensions and their tolerances, geometric tolerances, datums and datum reference frames, the features they apply to with their nominal geometry; shown in the 3D view, each at its feature | a dimension's nominal value (SolidWorks does not write it, it measures the geometry); where SolidWorks places each annotation on screen; annotations on features stored without geometry (fillets); PMI not made with DimXpert |
 | | properties: summary, custom and per-configuration properties, configuration names, material and density, preview image | geometry of configurations that were not saved with their geometry (the page says which ones were) |
@@ -107,7 +107,8 @@ python tools/freecad_addon.py                  # writes _freecad/OpenSW/
 Copy `_freecad/OpenSW/` into FreeCAD's `Mod` directory and restart FreeCAD.
 A part arrives as its exact bodies, one object each, with its sketches (real
 Sketcher sketches, without constraints); an assembly is exact when its part
-files sit next to it, a display mesh otherwise; a drawing arrives as flat
+files sit next to it, each instance in its own configuration, a display mesh
+otherwise; a drawing arrives as flat
 geometry. [`freecad/README.md`](freecad/README.md) says what to expect.
 
 ## Assemblies
@@ -124,7 +125,8 @@ description, linked mass…), one column per property name, as the part
 writes them.
 
 ```python
-from sldprt.assembly import read_assembly, to_stl, to_view
+from sldprt.assembly import read_assembly
+from sldprt.assembly_export import to_stl
 
 asm = read_assembly("assembly.SLDASM")
 open("assembly.stl", "wb").write(to_stl(asm))
@@ -158,7 +160,8 @@ several), and each sheet as SVG. In the DXF, colours are rounded to the
 nearest plain AutoCAD colour and filled arrowheads become outlines.
 
 ```python
-from sldprt.drawing import read_drawing, to_dxf, to_svg
+from sldprt.drawing import read_drawing
+from sldprt.drawing_export import to_dxf, to_svg
 
 drawing = read_drawing("plan.SLDDRW")
 svg = to_svg(drawing.active)
@@ -191,11 +194,26 @@ from sldprt import open_container
 from sldprt.properties import read_properties
 
 info = read_properties(open_container("part.SLDPRT"))
-print(info["resume"], [c["nom"] for c in info["configurations"]])
+print(info["summary"], [c["name"] for c in info["configurations"]])
 ```
 
 These properties can say more than you think (the folder the file was saved
 from, who saved it): worth a look before sharing a part.
+
+## Tests
+
+```sh
+python -m unittest discover -s tests                 # the reader
+python tests/run_in_freecad.py path/to/freecadcmd    # the addon, in a FreeCAD
+```
+
+The second one builds the addon, installs it in an empty FreeCAD profile and
+opens the files of [`tests/files`](tests/files/README.md): number of bodies,
+volume and bounding box are compared with the STEP files SolidWorks exports
+from the same parts. Both run on GitHub at every push.
+
+A file is refused, with a message, when one of its streams unpacks to more
+than 256 MB or all of them to more than 1 GB.
 
 ## Parasolid schemas
 

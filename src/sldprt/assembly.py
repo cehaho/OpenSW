@@ -20,51 +20,47 @@ their ``.SLDPRT``, but two streams are enough to show it, both written
 
 from __future__ import annotations
 
-import base64
-import math
 import re
-import sys
-import xml.etree.ElementTree as ET
-from array import array
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from struct import pack, unpack_from
+from struct import unpack_from
 
 from .container import Container, open_container
+from .xml import parse
 
 NS = "{http://www.solidworks.com/sw2003/schema}"
 UTF16 = b"\xff\xfe\xff"
 
 #: Header of a strip array: ``[4][8][2][k]`` then ``k`` lengths.
-BANDES = (4, 8, 2)
+STRIPS = (4, 8, 2)
 #: Header of a vertex or normal array: ``[12][0x64][2][n]`` then ``n``
 #: ``f32`` triplets (12 is a triplet's size in bytes).
 POINTS = (12, 0x64, 2)
 
 
 @dataclass
-class Composant:
+class Component:
     """A placed part instance."""
 
     #: ``cube-1``: the part name and the instance number.
-    nom: str
-    fichier: str
+    name: str
+    file: str
     #: Sixteen numbers as ``MathTransform.ArrayData``: R (rows), t (m),
     #: scale, three zeros.
-    matrice: tuple[float, ...]
-    cache: bool = False
-    supprime: bool = False
+    matrix: tuple[float, ...]
+    hidden: bool = False
+    suppressed: bool = False
     #: Display mesh faces, each a list of triangles ``((x, y, z) ×3)`` in
     #: metres, **in the part's frame**.
     faces: list[list[tuple]] = field(default_factory=list)
     #: ``swExcludeFromBOM``: excluded from the bill of materials.
-    hors_nomenclature: bool = False
+    excluded_from_bom: bool = False
     #: The part configuration the instance shows (``swConfigurationName``).
     configuration: str = ""
 
-    def placer(self, p) -> tuple[float, float, float]:
+    def place(self, p) -> tuple[float, float, float]:
         """A part point (m) in the assembly (m): ``p·R + t``."""
-        m = self.matrice
+        m = self.matrix
         return tuple(
             p[0] * m[j] + p[1] * m[3 + j] + p[2] * m[6 + j] + m[9 + j]
             for j in range(3))
@@ -74,24 +70,24 @@ class Composant:
 class Mate:
     """An assembly mate, as the file names it."""
 
-    nom: str
+    name: str
     #: ``swMateType_e``: 0 coincident, 5 distance (the two measured).
     type: int
     #: The mate class, ``moMateCoincident``, ``moMateDistanceDim_c``…
-    classe: str
+    class_name: str
     #: The tree text: ``Coincident1 (cube<1>,cube<2>)``.
-    libelle: str
+    label: str
     configuration: str
     #: A distance's value, in metres; ``None`` otherwise.
-    valeur_m: float | None = None
+    value_m: float | None = None
 
 
 @dataclass
 class Assembly:
-    composants: list[Composant]
-    contraintes: list[Mate] = field(default_factory=list)
+    components: list[Component]
+    mates: list[Mate] = field(default_factory=list)
     #: What was seen but not read, by reason.
-    non_lus: dict[str, int] = field(default_factory=dict)
+    unread: dict[str, int] = field(default_factory=dict)
 
 
 class AssemblyError(ValueError):
@@ -101,67 +97,67 @@ class AssemblyError(ValueError):
 # --- component tree ----------------------------------------------------------
 
 
-def _matrice(texte: str) -> tuple[float, ...]:
+def _matrix(text: str) -> tuple[float, ...]:
     """``swTransform`` (a 4×4 by rows) in the API layout
     (``MathTransform.ArrayData``): R by rows, t, scale, three zeros."""
-    v = tuple(float(x) for x in texte.split())
+    v = tuple(float(x) for x in text.split())
     if len(v) != 16:
         raise AssemblyError(f"swTransform with {len(v)} numbers")
     return (*v[0:3], *v[4:7], *v[8:11], *v[12:15], v[15], 0.0, 0.0, 0.0)
 
 
-def _composer(enfant, parent) -> tuple[float, ...]:
+def _compose(child, parent) -> tuple[float, ...]:
     """A subassembly component's matrix, in the assembly."""
-    r = [[sum(enfant[3 * i + k] * parent[3 * k + j] for k in range(3))
+    r = [[sum(child[3 * i + k] * parent[3 * k + j] for k in range(3))
           for j in range(3)] for i in range(3)]
-    t = [sum(enfant[9 + k] * parent[3 * k + j] for k in range(3)) + parent[9 + j]
+    t = [sum(child[9 + k] * parent[3 * k + j] for k in range(3)) + parent[9 + j]
          for j in range(3)]
     return (*r[0], *r[1], *r[2], *t, 1.0, 0.0, 0.0, 0.0)
 
 
-IDENTITE = (1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0, 0, 0)
+IDENTITY = (1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0, 0, 0, 0)
 
 
-def _arbre(xml: bytes) -> list[Composant]:
-    racine = ET.fromstring(xml)
-    fichiers = {f.get("id"): f for f in racine.iter(f"{NS}swFile")}
-    modeles = {m.get("id"): m for m in racine.iter(f"{NS}swModel")}
-    tete = next((f for f in fichiers.values()
+def _tree(xml: bytes) -> list[Component]:
+    root = parse(xml)
+    files = {f.get("id"): f for f in root.iter(f"{NS}swFile")}
+    models = {m.get("id"): m for m in root.iter(f"{NS}swModel")}
+    head = next((f for f in files.values()
                  if f.get("swDocType") == "ASSEMBLY"), None)
-    if tete is None:
+    if head is None:
         raise AssemblyError("no ASSEMBLY file in the tree")
     # The assembly's model points to its file and holds references; a
     # subassembly has its own.
-    def modele_de(fichier_id):
-        return next((m for m in modeles.values()
-                     if m.get("swFileRef") == fichier_id
+    def model_of(file_id):
+        return next((m for m in models.values()
+                     if m.get("swFileRef") == file_id
                      and m.find(f"{NS}swReference") is not None), None)
 
-    out: list[Composant] = []
+    out: list[Component] = []
 
-    def descendre(modele, parent, prefixe, cache, supprime):
-        for ref in modele.findall(f"{NS}swReference"):
-            nom = f"{ref.get('swName')}-{ref.get('swReferenceNumber')}"
-            matrice = _composer(_matrice(ref.get("swTransform")), parent)
-            enfant = modeles.get(ref.get("swModelRef"))
-            fichier = fichiers.get(enfant.get("swFileRef")) if enfant is not None else None
-            c = cache or ref.get("swHidden") == "YES"
-            s = supprime or ref.get("swSuppressed") == "YES"
-            if fichier is not None and fichier.get("swDocType") == "ASSEMBLY":
-                sous = modele_de(fichier.get("id"))
-                if sous is not None:
-                    descendre(sous, matrice, f"{prefixe}{nom}/", c, s)
+    def descend(model, parent, prefix, hidden, suppressed):
+        for ref in model.findall(f"{NS}swReference"):
+            name = f"{ref.get('swName')}-{ref.get('swReferenceNumber')}"
+            matrix = _compose(_matrix(ref.get("swTransform")), parent)
+            child = models.get(ref.get("swModelRef"))
+            file = files.get(child.get("swFileRef")) if child is not None else None
+            c = hidden or ref.get("swHidden") == "YES"
+            s = suppressed or ref.get("swSuppressed") == "YES"
+            if file is not None and file.get("swDocType") == "ASSEMBLY":
+                sub = model_of(file.get("id"))
+                if sub is not None:
+                    descend(sub, matrix, f"{prefix}{name}/", c, s)
                     continue
-            chemin = fichier.get("swPath", "") if fichier is not None else ""
-            out.append(Composant(
-                f"{prefixe}{nom}", PureWindowsPath(chemin).name, matrice, c, s,
-                hors_nomenclature=ref.get("swExcludeFromBOM") == "YES",
+            path = file.get("swPath", "") if file is not None else ""
+            out.append(Component(
+                f"{prefix}{name}", PureWindowsPath(path).name, matrix, c, s,
+                excluded_from_bom=ref.get("swExcludeFromBOM") == "YES",
                 configuration=ref.get("swConfigurationName") or ""))
 
-    modele = modele_de(tete.get("id"))
-    if modele is None:
+    model = model_of(head.get("id"))
+    if model is None:
         raise AssemblyError("the assembly model has no reference")
-    descendre(modele, IDENTITE, "", False, False)
+    descend(model, IDENTITY, "", False, False)
     return out
 
 
@@ -171,49 +167,49 @@ def _arbre(xml: bytes) -> list[Composant]:
 def _cstring(d: bytes, at: int):
     if d[at : at + 3] != UTF16 or at + 4 > len(d):
         return None
-    fin = at + 4 + 2 * d[at + 3]
-    if fin > len(d):
+    end = at + 4 + 2 * d[at + 3]
+    if end > len(d):
         return None
     try:
-        return d[at + 4 : fin].decode("utf-16-le"), fin
+        return d[at + 4 : end].decode("utf-16-le"), end
     except UnicodeDecodeError:
         return None
 
 
-def _repertoire(d: bytes) -> list[tuple[str, bytes]]:
+def _directory(d: bytes) -> list[tuple[str, bytes]]:
     """``[(component, bytes of its entry)…]`` of the ``Directory`` stream.
 
     An entry starts with ``name@Assem…``; what follows it, up to the next
     one, holds the 8-byte key of the mesh it reads.
     """
-    noms = []
+    names = []
     for m in re.finditer(re.escape(UTF16), d):
-        lu = _cstring(d, m.start())
-        if lu and "@" in lu[0]:
-            noms.append((m.start(), lu[0].split("@")[0], lu[1]))
+        read_ = _cstring(d, m.start())
+        if read_ and "@" in read_[0]:
+            names.append((m.start(), read_[0].split("@")[0], read_[1]))
     out = []
-    for k, (_, nom, fin) in enumerate(noms):
-        suite = noms[k + 1][0] if k + 1 < len(noms) else len(d)
-        out.append((nom, d[fin:suite]))
+    for k, (_, name, end) in enumerate(names):
+        next_at = names[k + 1][0] if k + 1 < len(names) else len(d)
+        out.append((name, d[end:next_at]))
     return out
 
 
-def _faces(d: bytes, debut: int, fin: int) -> list[list[tuple]]:
+def _faces(d: bytes, start: int, end: int) -> list[list[tuple]]:
     """The faces of a block: strips, vertices, normals, checked together."""
     faces = []
-    i = debut
-    while i < fin - 16:
-        if unpack_from("<3I", d, i) != BANDES:
+    i = start
+    while i < end - 16:
+        if unpack_from("<3I", d, i) != STRIPS:
             i += 1
             continue
         k = unpack_from("<I", d, i + 12)[0]
         if not 1 <= k <= 100_000 or i + 16 + 4 * k + 16 > len(d):
             i += 1
             continue
-        longueurs = unpack_from(f"<{k}I", d, i + 16)
-        n = sum(longueurs)
+        lengths = unpack_from(f"<{k}I", d, i + 16)
+        n = sum(lengths)
         j = i + 16 + 4 * k
-        if min(longueurs) < 3 or unpack_from("<4I", d, j) != (*POINTS, n):
+        if min(lengths) < 3 or unpack_from("<4I", d, j) != (*POINTS, n):
             i += 1
             continue
         if j + 16 + 12 * n > len(d):
@@ -222,7 +218,7 @@ def _faces(d: bytes, debut: int, fin: int) -> list[list[tuple]]:
         pts = [v[3 * a : 3 * a + 3] for a in range(n)]
         tris = []
         o = 0
-        for L in longueurs:
+        for L in lengths:
             for a in range(L - 2):
                 p, q, r = o + a, o + a + 1, o + a + 2
                 tris.append((pts[p], pts[q], pts[r]) if a % 2 == 0
@@ -233,52 +229,52 @@ def _faces(d: bytes, debut: int, fin: int) -> list[list[tuple]]:
     return faces
 
 
-def _maillages(flux: dict[str, bytes]) -> tuple[dict[str, list], dict[str, int]]:
+def _meshes(streams: dict[str, bytes]) -> tuple[dict[str, list], dict[str, int]]:
     """``({component: faces}, unread)`` from ``FaceTessellations``."""
-    non_lus: dict[str, int] = {}
-    repertoire = flux.get("FaceTessellations/Directory")
-    donnees = {k: v for k, v in flux.items()
+    unread: dict[str, int] = {}
+    directory = streams.get("FaceTessellations/Directory")
+    data = {k: v for k, v in streams.items()
                if k.startswith("FaceTessellations/") and k != "FaceTessellations/Directory"}
-    if repertoire is None or not donnees:
-        if "Contents/DisplayLists" in flux:
-            return _maillages_anciens(flux["Contents/DisplayLists"])
-        non_lus["no display mesh"] = 1
-        return {}, non_lus
+    if directory is None or not data:
+        if "Contents/DisplayLists" in streams:
+            return _old_meshes(streams["Contents/DisplayLists"])
+        unread["no display mesh"] = 1
+        return {}, unread
     # Entry keys, found again in the data: an eight-byte window with at most
     # two zero bytes, present in a mesh stream.
-    entrees = []
-    debuts: dict[str, list[tuple[int, bytes]]] = {k: [] for k in donnees}
-    for nom, octets in _repertoire(repertoire):
-        cles = []
-        for a in range(len(octets) - 7):
-            cle = octets[a : a + 8]
-            if cle.count(0) > 2 or cle in cles:
+    entries = []
+    starts: dict[str, list[tuple[int, bytes]]] = {k: [] for k in data}
+    for name, content in _directory(directory):
+        keys = []
+        for a in range(len(content) - 7):
+            key = content[a : a + 8]
+            if key.count(0) > 2 or key in keys:
                 continue
-            for k, d in donnees.items():
-                at = d.find(cle)
+            for k, d in data.items():
+                at = d.find(key)
                 if at >= 0:
-                    cles.append(cle)
-                    if (at, cle) not in debuts[k]:
-                        debuts[k].append((at, cle))
-        entrees.append((nom, cles))
-    blocs: dict[bytes, list] = {}
-    for k, d in donnees.items():
-        tries = sorted(debuts[k])
-        for x, (at, cle) in enumerate(tries):
-            fin = tries[x + 1][0] if x + 1 < len(tries) else len(d)
-            blocs[cle] = _faces(d, at + 8, fin)
+                    keys.append(key)
+                    if (at, key) not in starts[k]:
+                        starts[k].append((at, key))
+        entries.append((name, keys))
+    blocks: dict[bytes, list] = {}
+    for k, d in data.items():
+        ordered = sorted(starts[k])
+        for x, (at, key) in enumerate(ordered):
+            end = ordered[x + 1][0] if x + 1 < len(ordered) else len(d)
+            blocks[key] = _faces(d, at + 8, end)
     out = {}
-    for nom, cles in entrees:
-        faces = next((blocs[c] for c in cles if blocs.get(c)), None)
+    for name, keys in entries:
+        faces = next((blocks[c] for c in keys if blocks.get(c)), None)
         if faces is None:
-            non_lus["component with no mesh read"] = non_lus.get(
+            unread["component with no mesh read"] = unread.get(
                 "component with no mesh read", 0) + 1
             continue
-        out[nom] = faces
-    return out, non_lus
+        out[name] = faces
+    return out, unread
 
 
-def _maillages_anciens(d: bytes) -> tuple[dict[str, list], dict[str, int]]:
+def _old_meshes(d: bytes) -> tuple[dict[str, list], dict[str, int]]:
     """``({component: faces}, unread)`` from ``Contents/DisplayLists``.
 
     Files without ``FaceTessellations`` (older SolidWorks versions) keep the
@@ -287,41 +283,41 @@ def _maillages_anciens(d: bytes) -> tuple[dict[str, list], dict[str, int]]:
     of a part follows its first instance only, in the part's frame, and the
     other instances share it.
     """
-    chaines = []
+    strings = []
     for m in re.finditer(re.escape(UTF16), d):
-        lu = _cstring(d, m.start())
-        if lu:
-            chaines.append((m.start(), lu[0]))
+        read_ = _cstring(d, m.start())
+        if read_:
+            strings.append((m.start(), read_[0]))
     # A component header is followed, a few strings later, by a part path;
     # annotation references (``name@assembly`` too) are not.
-    tetes = []
-    for x, (at, texte) in enumerate(chaines):
-        if "@" not in texte:
+    heads = []
+    for x, (at, text) in enumerate(strings):
+        if "@" not in text:
             continue
-        chemin = next((s for _, s in chaines[x + 1 : x + 5]
+        path = next((s for _, s in strings[x + 1 : x + 5]
                        if s.lower().endswith(".sldprt")), None)
-        if chemin is not None:
-            tetes.append((at, texte.split("@")[0], PureWindowsPath(chemin).name.lower()))
-    non_lus: dict[str, int] = {}
-    if not tetes:
-        non_lus["no display mesh"] = 1
-        return {}, non_lus
-    par_fichier: dict[str, list] = {}
-    noms = []
-    for k, (at, nom, fichier) in enumerate(tetes):
-        fin = tetes[k + 1][0] if k + 1 < len(tetes) else len(d)
-        faces = _faces(d, at, fin)
-        if faces and fichier not in par_fichier:
-            par_fichier[fichier] = faces
-        noms.append((nom, fichier))
+        if path is not None:
+            heads.append((at, text.split("@")[0], PureWindowsPath(path).name.lower()))
+    unread: dict[str, int] = {}
+    if not heads:
+        unread["no display mesh"] = 1
+        return {}, unread
+    by_file: dict[str, list] = {}
+    names = []
+    for k, (at, name, file) in enumerate(heads):
+        end = heads[k + 1][0] if k + 1 < len(heads) else len(d)
+        faces = _faces(d, at, end)
+        if faces and file not in by_file:
+            by_file[file] = faces
+        names.append((name, file))
     out = {}
-    for nom, fichier in noms:
-        if fichier in par_fichier:
-            out[nom] = par_fichier[fichier]
+    for name, file in names:
+        if file in by_file:
+            out[name] = by_file[file]
         else:
-            non_lus["component with no mesh read"] = non_lus.get(
+            unread["component with no mesh read"] = unread.get(
                 "component with no mesh read", 0) + 1
-    return out, non_lus
+    return out, unread
 
 
 # --- mates -------------------------------------------------------------------
@@ -373,7 +369,7 @@ def _mates(data: bytes | None) -> list[Mate]:
 # --- assembly ----------------------------------------------------------------
 
 
-def _values(mates: list[Mate], data, non_lus: dict) -> None:
+def _values(mates: list[Mate], data, unread: dict) -> None:
     """Distance values: ``Config-0-MatesList`` writes one length parameter
     per distance mate, in mate order. When the counts differ, nothing is
     assigned."""
@@ -382,116 +378,40 @@ def _values(mates: list[Mate], data, non_lus: dict) -> None:
     distances = [m for m in mates if m.type == 5]
     if not distances or data is None:
         return
-    values = [d["valeur_m"] for d in dimensions_in(bytes(data))["cotes"]
-              if d["genre"] == "longueur"]
+    values = [d["value_m"] for d in dimensions_in(bytes(data))["dimensions"]
+              if d["kind"] == "length"]
     if len(values) != len(distances):
-        non_lus["mate value"] = len(distances)
+        unread["mate value"] = len(distances)
         return
     for m, v in zip(distances, values, strict=True):
-        m.valeur_m = v
+        m.value_m = v
 
 
 def read_assembly(source: str | Path | Container) -> Assembly:
     """An assembly ready to show: placed components and their meshes."""
-    conteneur = source if isinstance(source, Container) else open_container(source)
-    flux = {b.name: b.data for b in conteneur.blobs}
-    xml = flux.get("swXmlContents/COMPINSTANCETREE")
+    container = source if isinstance(source, Container) else open_container(source)
+    streams = {b.name: b.data for b in container.blobs}
+    xml = streams.get("swXmlContents/COMPINSTANCETREE")
     if xml is None:
         raise AssemblyError("no swXmlContents/COMPINSTANCETREE stream: not an "
                             "assembly")
-    composants = _arbre(xml)
-    maillages, non_lus = _maillages(flux)
-    for c in composants:
+    components = _tree(xml)
+    meshes, unread = _meshes(streams)
+    for c in components:
         # The directory names a component by its last level.
-        c.faces = maillages.get(c.nom.rsplit("/", 1)[-1], [])
-        if not c.faces and not c.supprime:
-            non_lus["component with no mesh"] = non_lus.get(
+        c.faces = meshes.get(c.name.rsplit("/", 1)[-1], [])
+        if not c.faces and not c.suppressed:
+            unread["component with no mesh"] = unread.get(
                 "component with no mesh", 0) + 1
     # A suppressed component keeps its directory entry, with no mesh: that
     # is not a mesh left unread.
-    n = non_lus.get("component with no mesh read", 0) - sum(
-        1 for c in composants if c.supprime and not c.faces)
-    if "component with no mesh read" in non_lus:
+    n = unread.get("component with no mesh read", 0) - sum(
+        1 for c in components if c.suppressed and not c.faces)
+    if "component with no mesh read" in unread:
         if n > 0:
-            non_lus["component with no mesh read"] = n
+            unread["component with no mesh read"] = n
         else:
-            del non_lus["component with no mesh read"]
-    mates = _mates(flux.get("SwDocContentMgr/SwDocContentMgrInfo"))
-    _values(mates, flux.get("Contents/Config-0-MatesList"), non_lus)
-    return Assembly(composants, mates, non_lus)
-
-
-def boite(asm: Assembly) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
-    """Bounding box (m) of the placed mesh of visible components."""
-    lo, hi = [math.inf] * 3, [-math.inf] * 3
-    for c in asm.composants:
-        if c.cache or c.supprime:
-            continue
-        for face in c.faces:
-            for tri in face:
-                for p in tri:
-                    q = c.placer(p)
-                    for j in range(3):
-                        lo[j], hi[j] = min(lo[j], q[j]), max(hi[j], q[j])
-    return None if lo[0] == math.inf else (tuple(lo), tuple(hi))
-
-
-def to_view(asm: Assembly) -> dict:
-    """The assembly in the page's 3D view format (``vue3d``).
-
-    Millimetres, centred (``centre`` says by how much); a face is named
-    ``<component>:<index>``.
-    """
-    b = boite(asm)
-    if b is None:
-        raise AssemblyError("no visible component has a mesh")
-    centre = [(b[0][j] + b[1][j]) / 2 for j in range(3)]
-    diagonale = 1000 * math.dist(b[0], b[1])
-    sommets = array("f")
-    faces = []
-    visibles = [c for c in asm.composants if not (c.cache or c.supprime) and c.faces]
-    for rang, c in enumerate(visibles, start=1):
-        for k, face in enumerate(c.faces, start=1):
-            for tri in face:
-                for p in tri:
-                    q = c.placer(p)
-                    sommets.extend(1000 * (q[j] - centre[j]) for j in range(3))
-            faces.append({"nom": f"{c.nom}:{k}", "corps": rang, "triangles": len(face)})
-    if sys.byteorder != "little":
-        sommets.byteswap()
-    return {
-        "faces": faces,
-        "corps": len(visibles),
-        # The centre taken off the vertices, in mm: sketches and PMI placed
-        # on the view refer to it too.
-        "centre": [1000 * v for v in centre],
-        "rayon": diagonale / 2,
-        "sommets": base64.b64encode(sommets.tobytes()).decode("ascii"),
-    }
-
-
-def to_stl(asm: Assembly) -> bytes:
-    """The visible components' display mesh as binary STL, placed, in mm.
-
-    SolidWorks' display mesh, not the exact geometry: the parts are not in
-    the assembly file.
-    """
-    triangles = []
-    for c in asm.composants:
-        if c.cache or c.supprime:
-            continue
-        for face in c.faces:
-            for tri in face:
-                triangles.append([tuple(1000 * v for v in c.placer(p)) for p in tri])
-    if not triangles:
-        raise AssemblyError("no visible component has a mesh")
-    out = bytearray(b"openSW: SolidWorks display mesh, mm".ljust(80, b" "))
-    out += pack("<I", len(triangles))
-    for a, b, c in triangles:
-        u = [b[j] - a[j] for j in range(3)]
-        v = [c[j] - a[j] for j in range(3)]
-        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-             u[0] * v[1] - u[1] * v[0])
-        lg = math.sqrt(sum(x * x for x in n)) or 1.0
-        out += pack("<12fH", *(x / lg for x in n), *a, *b, *c, 0)
-    return bytes(out)
+            del unread["component with no mesh read"]
+    mates = _mates(streams.get("SwDocContentMgr/SwDocContentMgrInfo"))
+    _values(mates, streams.get("Contents/Config-0-MatesList"), unread)
+    return Assembly(components, mates, unread)

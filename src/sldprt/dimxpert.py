@@ -48,13 +48,13 @@ from struct import unpack_from
 #: What opens the semantic part of the stream: the string ``Entity`` (6 bytes
 #: announced) followed by the root's type, ``PrizMetrik.GdtAnalysisSupport.GdtPart``
 #: (37 bytes announced, ``%``).
-RACINE = b"\x06Entity%PrizMetrik.GdtAnalysisSupport.GdtPart"
+ROOT = b"\x06Entity%PrizMetrik.GdtAnalysisSupport.GdtPart"
 
 #: Prefix of the DimXpert streams in the container.
-PREFIXE_FLUX = "SWIFT/"
+STREAM_PREFIX = "SWIFT/"
 
 #: The sections that carry references and, possibly, their entities.
-LISTES = ("Features", "RelatedObjects", "Annotations")
+LISTS = ("Features", "RelatedObjects", "Annotations")
 
 
 class DimXpertError(ValueError):
@@ -62,143 +62,143 @@ class DimXpertError(ValueError):
 
 
 @dataclass
-class Entite:
+class Entity:
     """A node of the ``PrizMetrik`` tree, as written."""
 
     type: str
-    assemblage: str
+    assembly: str
     version: int
-    chaines: dict[str, str] = field(default_factory=dict)
-    entiers: dict[str, int] = field(default_factory=dict)
-    reels: dict[str, float] = field(default_factory=dict)
+    strings: dict[str, str] = field(default_factory=dict)
+    integers: dict[str, int] = field(default_factory=dict)
+    reals: dict[str, float] = field(default_factory=dict)
     #: Per list: the ``(key, type)`` pairs in stream order.
-    renvois: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    references_to: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: Per list: the entities written in place (empty for a pure reference).
-    enfants: dict[str, list[Entite]] = field(default_factory=dict)
+    children: dict[str, list[Entity]] = field(default_factory=dict)
 
     @property
-    def genre(self) -> str:
+    def kind(self) -> str:
         """The class's short name: ``GdtPosition`` → ``Position``."""
-        nom = self.type.rsplit(".", 1)[-1]
-        return nom[3:] if nom.startswith(("Gdt", "Geo")) else nom
+        name = self.type.rsplit(".", 1)[-1]
+        return name[3:] if name.startswith(("Gdt", "Geo")) else name
 
-    def objet(self, cle: str) -> Entite | None:
-        """The related object named ``cle`` in ``RelatedObjects``."""
-        for (nom, _), ent in zip(
-            self.renvois.get("RelatedObjects", ()),
-            self.enfants.get("RelatedObjects", ()),
+    def related(self, key: str) -> Entity | None:
+        """The related object named ``key`` in ``RelatedObjects``."""
+        for (name, _), entity in zip(
+            self.references_to.get("RelatedObjects", ()),
+            self.children.get("RelatedObjects", ()),
             strict=False,
         ):
-            if nom == cle:
-                return ent
+            if name == key:
+                return entity
         return None
 
 
-class _Lecteur:
+class _Reader:
     def __init__(self, data: bytes, at: int) -> None:
         self.data, self.at = data, at
 
-    def _besoin(self, n: int) -> None:
+    def _need(self, n: int) -> None:
         if self.at + n > len(self.data):
             raise DimXpertError(f"reading {n} bytes at {self.at} past {len(self.data)}")
 
-    def chaine(self) -> str:
-        n = decalage = 0
+    def string(self) -> str:
+        n = shift = 0
         while True:
-            self._besoin(1)
-            octet = self.data[self.at]
+            self._need(1)
+            byte = self.data[self.at]
             self.at += 1
-            n |= (octet & 0x7F) << decalage
-            decalage += 7
-            if octet < 0x80:
+            n |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
                 break
-            if decalage > 28:
+            if shift > 28:
                 raise DimXpertError(f"invalid string length at {self.at}")
-        self._besoin(n)
+        self._need(n)
         try:
-            valeur = self.data[self.at : self.at + n].decode("utf-8")
+            value = self.data[self.at : self.at + n].decode("utf-8")
         except UnicodeDecodeError as err:
             raise DimXpertError(f"non-UTF-8 string at {self.at}") from err
         self.at += n
-        return valeur
+        return value
 
-    def suivante(self) -> str:
+    def peek(self) -> str:
         at = self.at
         try:
-            return self.chaine()
+            return self.string()
         finally:
             self.at = at
 
     def i32(self) -> int:
-        self._besoin(4)
+        self._need(4)
         v = unpack_from("<i", self.data, self.at)[0]
         self.at += 4
         return v
 
     def f64(self) -> float:
-        self._besoin(8)
+        self._need(8)
         v = unpack_from("<d", self.data, self.at)[0]
         self.at += 8
         return v
 
-    def entite(self) -> Entite:
-        debut = self.at
-        if (mot := self.chaine()) != "Entity":
-            raise DimXpertError(f"« Entity » expected at {debut}, read {mot!r}")
-        e = Entite(self.chaine(), self.chaine(), self.i32())
-        while (section := self.chaine()) != "EndEntity":
+    def entity(self) -> Entity:
+        start = self.at
+        if (word := self.string()) != "Entity":
+            raise DimXpertError(f"« Entity » expected at {start}, read {word!r}")
+        e = Entity(self.string(), self.string(), self.i32())
+        while (section := self.string()) != "EndEntity":
             n = self.i32()
             if n < 0:
                 raise DimXpertError(f"negative count for {section} at {self.at}")
             if section == "Strings":
-                e.chaines = {self.chaine(): self.chaine() for _ in range(n)}
+                e.strings = {self.string(): self.string() for _ in range(n)}
             elif section == "Integers":
-                e.entiers = {self.chaine(): self.i32() for _ in range(n)}
+                e.integers = {self.string(): self.i32() for _ in range(n)}
             elif section == "Doubles":
-                e.reels = {self.chaine(): self.f64() for _ in range(n)}
-            elif section in LISTES:
-                e.renvois[section] = [(self.chaine(), self.chaine()) for _ in range(n)]
-                enfants = []
-                while self.suivante() == "Entity":
-                    enfants.append(self.entite())
-                if len(enfants) not in (0, n):
+                e.reals = {self.string(): self.f64() for _ in range(n)}
+            elif section in LISTS:
+                e.references_to[section] = [(self.string(), self.string()) for _ in range(n)]
+                children = []
+                while self.peek() == "Entity":
+                    children.append(self.entity())
+                if len(children) not in (0, n):
                     raise DimXpertError(
-                        f"{section} of {e.type}: {n} references but {len(enfants)} entities"
+                        f"{section} of {e.type}: {n} references but {len(children)} entities"
                     )
-                e.enfants[section] = enfants
+                e.children[section] = children
             else:
                 raise DimXpertError(f"unknown section {section!r} at {self.at}")
-            if (fin := self.chaine()) != "End" + section:
-                raise DimXpertError(f"« End{section} » expected at {self.at}, read {fin!r}")
+            if (end := self.string()) != "End" + section:
+                raise DimXpertError(f"« End{section} » expected at {self.at}, read {end!r}")
         return e
 
 
-def lire_arbre(flux: bytes) -> Entite | None:
+def read_tree(stream: bytes) -> Entity | None:
     """The stream's ``GdtPart`` root, or ``None`` if it has none.
 
     A ``SWIFT/…-MachiningWrapper0`` stream has none: it is something other
     than DimXpert. A stream that has one but cannot be read to the end
     raises :class:`DimXpertError`.
     """
-    debut = flux.find(RACINE)
-    if debut < 0:
+    start = stream.find(ROOT)
+    if start < 0:
         return None
-    lecteur = _Lecteur(flux, debut)
-    racine = lecteur.entite()
-    if lecteur.at != len(flux):
+    reader = _Reader(stream, start)
+    root = reader.entity()
+    if reader.at != len(stream):
         raise DimXpertError(
-            f"the tree ends at {lecteur.at}, the stream at {len(flux)}: {len(flux) - lecteur.at} bytes unread"
+            f"the tree ends at {reader.at}, the stream at {len(stream)}: {len(stream) - reader.at} bytes unread"
         )
-    return racine
+    return root
 
 
 @dataclass(frozen=True)
-class Fonction:
+class Feature:
     """A manufacturing feature recognised by DimXpert (plane, hole…)."""
 
     ident: str
-    genre: str
-    nom: str
+    kind: str
+    name: str
 
 
 @dataclass(frozen=True)
@@ -206,101 +206,101 @@ class Annotation:
     """A DimXpert dimension, geometric tolerance or datum."""
 
     ident: str
-    genre: str
-    nom: str
+    kind: str
+    name: str
     #: The names of the targeted features, in stream order.
-    fonctions: tuple[str, ...]
+    features: tuple[str, ...]
     #: Tolerance zone of a geometric tolerance (mm).
     tolerance: float | None = None
-    #: Deviations of a dimension (mm, or rad for an angle); ``moins`` is negative.
+    #: Deviations of a dimension (mm, or rad for an angle); ``minus`` is negative.
     plus: float | None = None
-    moins: float | None = None
+    minus: float | None = None
     #: Outer part of a surface profile (mm).
-    tolerance_exterieure: float | None = None
+    outer_tolerance: float | None = None
     #: A datum's letter.
-    identifiant: str | None = None
+    datum_letter: str | None = None
     #: Letters of the primary, secondary, tertiary datums.
-    references: tuple[tuple[str, ...], ...] = ()
-    entite: Entite | None = field(default=None, compare=False, repr=False)
+    datums: tuple[tuple[str, ...], ...] = ()
+    entity: Entity | None = field(default=None, compare=False, repr=False)
 
     @property
-    def nom_api(self) -> str:
+    def api_name(self) -> str:
         """The ``Name`` the API returns, without the ``(value)`` suffix.
 
         The API writes ``<name>@<feature>``; a datum's name there is
         generated (``Datum205``) and is not in the stream.
         """
-        return f"{self.nom}@{self.fonctions[0]}" if self.fonctions else self.nom
+        return f"{self.name}@{self.features[0]}" if self.features else self.name
 
 
 @dataclass(frozen=True)
 class DimXpert:
     """The DimXpert content of one ``SWIFT/`` stream — one configuration."""
 
-    flux: str
-    fonctions: tuple[Fonction, ...]
+    stream: str
+    features: tuple[Feature, ...]
     annotations: tuple[Annotation, ...]
-    racine: Entite = field(compare=False, repr=False)
+    root: Entity = field(compare=False, repr=False)
 
 
-def _references(ent: Entite, lettres: dict[str, str]) -> tuple[tuple[str, ...], ...]:
-    sortie = []
-    for cle in ("PrimaryDatums", "SecondaryDatums", "TertiaryDatums"):
-        coll = ent.objet(cle)
-        if coll is None:
+def _datums(entity: Entity, letters: dict[str, str]) -> tuple[tuple[str, ...], ...]:
+    out = []
+    for key in ("PrimaryDatums", "SecondaryDatums", "TertiaryDatums"):
+        collection = entity.related(key)
+        if collection is None:
             break
-        rang = []
-        for appliquee in coll.enfants.get("RelatedObjects", ()):
-            for ident, _ in appliquee.renvois.get("Annotations", ()):
-                rang.append(lettres.get(ident, ident))
-        sortie.append(tuple(rang))
-    while sortie and not sortie[-1]:
-        sortie.pop()
-    return tuple(sortie)
+        rank = []
+        for applied in collection.children.get("RelatedObjects", ()):
+            for ident, _ in applied.references_to.get("Annotations", ()):
+                rank.append(letters.get(ident, ident))
+        out.append(tuple(rank))
+    while out and not out[-1]:
+        out.pop()
+    return tuple(out)
 
 
-def interpreter(nom_flux: str, racine: Entite) -> DimXpert:
+def interpret(stream_name: str, root: Entity) -> DimXpert:
     """The named features and annotations, references resolved."""
-    fonctions = {
-        ident: Fonction(ident, ent.genre, ent.chaines.get("ObjectName", ""))
-        for (ident, _), ent in zip(
-            racine.renvois.get("Features", ()), racine.enfants.get("Features", ()), strict=True
+    features = {
+        ident: Feature(ident, entity.kind, entity.strings.get("ObjectName", ""))
+        for (ident, _), entity in zip(
+            root.references_to.get("Features", ()), root.children.get("Features", ()), strict=True
         )
     }
-    paires = list(
-        zip(racine.renvois.get("Annotations", ()), racine.enfants.get("Annotations", ()), strict=True)
+    pairs = list(
+        zip(root.references_to.get("Annotations", ()), root.children.get("Annotations", ()), strict=True)
     )
-    lettres = {
-        ident: ent.chaines.get("DatumIdentifier", "")
-        for (ident, _), ent in paires
-        if "DatumIdentifier" in ent.chaines
+    letters = {
+        ident: entity.strings.get("DatumIdentifier", "")
+        for (ident, _), entity in pairs
+        if "DatumIdentifier" in entity.strings
     }
     annotations = []
-    for (ident, _), ent in paires:
-        cibles = tuple(
-            fonctions[f].nom if f in fonctions else f for f, _ in ent.renvois.get("Features", ())
+    for (ident, _), entity in pairs:
+        targets = tuple(
+            features[f].name if f in features else f for f, _ in entity.references_to.get("Features", ())
         )
-        r = ent.reels
-        geometrique = "Tolerance" in r
+        r = entity.reals
+        geometric = "Tolerance" in r
         annotations.append(
             Annotation(
                 ident=ident,
-                genre=ent.genre,
-                nom=ent.chaines.get("ObjectName", ""),
-                fonctions=cibles,
-                tolerance=r.get("Tolerance") if geometrique else None,
-                plus=None if geometrique else r.get("PlusTolerance"),
-                moins=None if geometrique else r.get("MinusTolerance"),
-                tolerance_exterieure=r.get("OuterToleranceValue"),
-                identifiant=ent.chaines.get("DatumIdentifier"),
-                references=_references(ent, lettres),
-                entite=ent,
+                kind=entity.kind,
+                name=entity.strings.get("ObjectName", ""),
+                features=targets,
+                tolerance=r.get("Tolerance") if geometric else None,
+                plus=None if geometric else r.get("PlusTolerance"),
+                minus=None if geometric else r.get("MinusTolerance"),
+                outer_tolerance=r.get("OuterToleranceValue"),
+                datum_letter=entity.strings.get("DatumIdentifier"),
+                datums=_datums(entity, letters),
+                entity=entity,
             )
         )
-    return DimXpert(nom_flux, tuple(fonctions.values()), tuple(annotations), racine)
+    return DimXpert(stream_name, tuple(features.values()), tuple(annotations), root)
 
 
-def lire_dimxpert(source) -> list[DimXpert]:
+def read_dimxpert(source) -> list[DimXpert]:
     """The DimXpert of each ``SWIFT/`` stream of a part that has one.
 
     ``source`` is a path or an already opened container. A part without
@@ -308,15 +308,15 @@ def lire_dimxpert(source) -> list[DimXpert]:
     """
     from .container import open_container
 
-    conteneur = open_container(source) if isinstance(source, (str, Path)) else source
-    sortie = []
-    for blob in conteneur.blobs:
-        if not blob.name.startswith(PREFIXE_FLUX):
+    container = open_container(source) if isinstance(source, (str, Path)) else source
+    out = []
+    for blob in container.blobs:
+        if not blob.name.startswith(STREAM_PREFIX):
             continue
-        racine = lire_arbre(blob.data)
-        if racine is not None:
-            sortie.append(interpreter(blob.name, racine))
-    return sortie
+        root = read_tree(blob.data)
+        if root is not None:
+            out.append(interpret(blob.name, root))
+    return out
 
 
 # -------------------------------------------------------------- for the view
@@ -329,7 +329,7 @@ def lire_dimxpert(source) -> list[DimXpert]:
 # through ``SubFeatures``. A fillet carries none at all.
 
 #: The ASME Y14.5 symbol of each geometric tolerance.
-SYMBOLES = {
+SYMBOLS = {
     "Position": "⌖", "Concentricity": "◎", "Symmetry": "⌯",
     "SurfaceProfile": "⌓", "CompositeSurfaceProfile": "⌓", "LineProfile": "⌒",
     "Angularity": "∠", "Parallelism": "∥", "Perpendicularity": "⊥",
@@ -345,71 +345,71 @@ PREFIXES = {
 }
 
 #: The dimensions whose deviations are angles (rad in the stream).
-ANGULAIRES = {"AngleBetween", "CounterSinkAngle"}
+ANGULAR = {"AngleBetween", "CounterSinkAngle"}
 
 
-def _xyz(e: Entite) -> tuple[float, float, float] | None:
-    r = e.reels
+def _xyz(e: Entity) -> tuple[float, float, float] | None:
+    r = e.reals
     return (r["X"], r["Y"], r["Z"]) if {"X", "Y", "Z"} <= r.keys() else None
 
 
-def _ancre_propre(f: Entite) -> tuple[float, float, float] | None:
+def _own_anchor(f: Entity) -> tuple[float, float, float] | None:
     """The point where a feature's annotation goes, if it is written."""
-    haut, bas = f.objet("NomTop"), f.objet("NomBottom")
-    if haut is not None and bas is not None and _xyz(haut) and _xyz(bas):
-        a, b = _xyz(haut), _xyz(bas)
+    top, bottom = f.related("NomTop"), f.related("NomBottom")
+    if top is not None and bottom is not None and _xyz(top) and _xyz(bottom):
+        a, b = _xyz(top), _xyz(bottom)
         return tuple((u + v) / 2 for u, v in zip(a, b, strict=True))
-    for (cle, _), g in zip(
-        f.renvois.get("RelatedObjects", ()), f.enfants.get("RelatedObjects", ()), strict=False
+    for (key, _), g in zip(
+        f.references_to.get("RelatedObjects", ()), f.children.get("RelatedObjects", ()), strict=False
     ):
-        if cle.startswith("Nom") and cle not in ("NomOrigin",) and _xyz(g):
+        if key.startswith("Nom") and key not in ("NomOrigin",) and _xyz(g):
             return _xyz(g)
     return None
 
 
-def ancres(dx: DimXpert) -> dict[str, tuple[float, float, float]]:
+def anchors(dx: DimXpert) -> dict[str, tuple[float, float, float]]:
     """The point of each feature that has one, by identifier.
 
     A compound feature takes that of its first member that has one.
     """
-    par_ident = dict(
+    by_ident = dict(
         zip(
-            (i for i, _ in dx.racine.renvois.get("Features", ())),
-            dx.racine.enfants.get("Features", ()),
+            (i for i, _ in dx.root.references_to.get("Features", ())),
+            dx.root.children.get("Features", ()),
             strict=True,
         )
     )
-    sortie: dict[str, tuple[float, float, float]] = {}
+    out: dict[str, tuple[float, float, float]] = {}
 
-    def ancre(ident: str, vus: frozenset = frozenset()) -> tuple[float, float, float] | None:
-        if ident in sortie:
-            return sortie[ident]
-        f = par_ident.get(ident)
-        if f is None or ident in vus:
+    def anchor(ident: str, seen: frozenset = frozenset()) -> tuple[float, float, float] | None:
+        if ident in out:
+            return out[ident]
+        f = by_ident.get(ident)
+        if f is None or ident in seen:
             return None
-        point = _ancre_propre(f)
-        if point is None and (membres := f.objet("SubFeatures")) is not None:
-            for appliquee in membres.enfants.get("RelatedObjects", ()):
-                for cible, _ in appliquee.renvois.get("Features", ()):
-                    if (point := ancre(cible, vus | {ident})) is not None:
+        point = _own_anchor(f)
+        if point is None and (members := f.related("SubFeatures")) is not None:
+            for applied in members.children.get("RelatedObjects", ()):
+                for target, _ in applied.references_to.get("Features", ()):
+                    if (point := anchor(target, seen | {ident})) is not None:
                         break
                 if point is not None:
                     break
         if point is not None:
-            sortie[ident] = point
+            out[ident] = point
         return point
 
-    for ident in par_ident:
-        ancre(ident)
-    return sortie
+    for ident in by_ident:
+        anchor(ident)
+    return out
 
 
-def _nombre(v: float) -> str:
-    texte = f"{v:.4f}".rstrip("0").rstrip(".")
-    return "0" if texte in ("-0", "") else texte.replace("-", "−")
+def _number(v: float) -> str:
+    text = f"{v:.4f}".rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text.replace("-", "−")
 
 
-def cellules(a: Annotation) -> list[str]:
+def cells(a: Annotation) -> list[str]:
     """What the view writes of an annotation, cell by cell.
 
     A datum: its letter. A geometric tolerance: its symbol, its zone, its
@@ -417,49 +417,49 @@ def cellules(a: Annotation) -> list[str]:
     nominal value, which is not written in the file.
     Values are in mm, angles in degrees.
     """
-    if a.genre == "Datum":
-        return [a.identifiant or "?"]
-    if a.tolerance is not None or a.genre in SYMBOLES:
-        cases = [SYMBOLES.get(a.genre, a.genre)]
+    if a.kind == "Datum":
+        return [a.datum_letter or "?"]
+    if a.tolerance is not None or a.kind in SYMBOLS:
+        row = [SYMBOLS.get(a.kind, a.kind)]
         if a.tolerance is not None:
-            cases.append(_nombre(a.tolerance))
-        cases += ["".join(rang) for rang in a.references]
-        return cases
-    plus, moins = a.plus or 0.0, a.moins or 0.0
-    unite = ""
-    if a.genre in ANGULAIRES:
-        plus, moins, unite = math.degrees(plus), math.degrees(moins), "°"
-    if abs(plus + moins) < 1e-9:
-        ecarts = f"±{_nombre(plus)}{unite}"
+            row.append(_number(a.tolerance))
+        row += ["".join(rank) for rank in a.datums]
+        return row
+    plus, minus = a.plus or 0.0, a.minus or 0.0
+    unit = ""
+    if a.kind in ANGULAR:
+        plus, minus, unit = math.degrees(plus), math.degrees(minus), "°"
+    if abs(plus + minus) < 1e-9:
+        deviations = f"±{_number(plus)}{unit}"
     else:
-        haut = f"+{_nombre(plus)}" if plus else "0"
-        ecarts = f"{haut}{unite}/{_nombre(moins)}{unite}"
-    prefixe = PREFIXES.get(a.genre, "")
-    return [f"{prefixe} {ecarts}".strip()]
+        top = f"+{_number(plus)}" if plus else "0"
+        deviations = f"{top}{unit}/{_number(minus)}{unit}"
+    prefix = PREFIXES.get(a.kind, "")
+    return [f"{prefix} {deviations}".strip()]
 
 
-def pmi_en_vue(source) -> list[dict]:
+def pmi_for_view(source) -> list[dict]:
     """The annotations to place in the 3D view, in stream order.
 
-    Each one: ``nom``, ``genre``, ``fonction`` (the name of the first
-    targeted feature), ``cases`` (:func:`cellules`), ``cadre`` (true for a
-    geometric tolerance and a datum) and ``ancre`` (mm, model frame). An
+    Each one: ``name``, ``kind``, ``feature`` (the name of the first
+    targeted feature), ``row`` (:func:`cells`), ``framed`` (true for a
+    geometric tolerance and a datum) and ``anchor`` (mm, model frame). An
     annotation none of whose features has a point (a fillet) is left out.
     """
-    sortie = []
-    for dx in lire_dimxpert(source)[:1]:  # the active configuration
-        points = ancres(dx)
+    out = []
+    for dx in read_dimxpert(source)[:1]:  # the active configuration
+        points = anchors(dx)
         for a in dx.annotations:
-            idents = [i for i, _ in a.entite.renvois.get("Features", ())] if a.entite else []
+            idents = [i for i, _ in a.entity.references_to.get("Features", ())] if a.entity else []
             point = next((points[i] for i in idents if i in points), None)
             if point is None:
                 continue
-            sortie.append({
-                "nom": a.nom,
-                "genre": a.genre,
-                "fonction": a.fonctions[0] if a.fonctions else "",
-                "cases": cellules(a),
-                "cadre": a.genre == "Datum" or a.tolerance is not None or a.genre in SYMBOLES,
-                "ancre": [round(v, 6) for v in point],
+            out.append({
+                "name": a.name,
+                "kind": a.kind,
+                "feature": a.features[0] if a.features else "",
+                "cells": cells(a),
+                "framed": a.kind == "Datum" or a.tolerance is not None or a.kind in SYMBOLS,
+                "anchor": [round(v, 6) for v in point],
             })
-    return sortie
+    return out

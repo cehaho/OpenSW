@@ -328,15 +328,15 @@ _NURBS_SURFACE_CACHE = "_releve_nurbs"
 
 
 def read_nurbs_surface(model, node):
-    garde = getattr(node, _NURBS_SURFACE_CACHE, None)
-    if garde is not None:
-        return garde
-    releve = _read_nurbs_surface(model, node)
+    kept = getattr(node, _NURBS_SURFACE_CACHE, None)
+    if kept is not None:
+        return kept
+    read = _read_nurbs_surface(model, node)
     try:
-        setattr(node, _NURBS_SURFACE_CACHE, releve)
+        setattr(node, _NURBS_SURFACE_CACHE, read)
     except AttributeError:
         pass
-    return releve
+    return read
 
 
 def _read_nurbs_surface(model, node):
@@ -1371,9 +1371,9 @@ def _refine_chart(model, surfaces, dense, params, settled, reach, solve=None):
 
 
 def dense_chart(model, node):
-    garde = getattr(node, _DENSE_CHART_CACHE, None)
-    if garde is not None:
-        return garde
+    kept = getattr(node, _DENSE_CHART_CACHE, None)
+    if kept is not None:
+        return kept
     points, declared = chart_points(model, node)
     read = chart_parameters(model, node)
     result = (points, declared, read)
@@ -1719,9 +1719,9 @@ def _spine_tangent(model, surfaces, params, chord):
 
 
 def _spine_tangents(model, spine, points, surfaces, params):
-    garde = getattr(spine, _SPINE_TANGENTS_CACHE, None)
-    if garde is not None:
-        return garde
+    kept = getattr(spine, _SPINE_TANGENTS_CACHE, None)
+    if kept is not None:
+        return kept
     last = len(points) - 1
     tangents = []
     for k in range(len(points)):
@@ -1811,7 +1811,7 @@ def _faces_on(model, surface_node):
             if surface is not None:
                 index.setdefault(surface.index, []).append(face)
         try:
-            model._faces_par_surface = index
+            model._faces_by_surface = index
         except AttributeError:
             pass
     return index.get(surface_node.index, [])
@@ -1900,9 +1900,9 @@ _BLEND_FRAMES_CACHE = "_sections_conge"
 
 
 def blend_frames(model, node):
-    garde = getattr(node, _BLEND_FRAMES_CACHE, None)
-    if garde is not None:
-        return garde
+    kept = getattr(node, _BLEND_FRAMES_CACHE, None)
+    if kept is not None:
+        return kept
     result = _blend_frames(model, node)
     try:
         setattr(node, _BLEND_FRAMES_CACHE, result)
@@ -2075,8 +2075,8 @@ def _blend_parameters(model, node):
     frames, _arcs, _base = blend_frames(model, node)
 
     matched = False
-    for essai in ((0, 1), (1, 0)):
-        left, _right = essai
+    for trial in ((0, 1), (1, 0)):
+        left, _right = trial
         quad = numbers[0:4]
         if len(quad) < 4 or NULL_DOUBLE in numbers[:4 * len(frames)]:
             break
@@ -2085,7 +2085,7 @@ def _blend_parameters(model, node):
         except EvaluateError:
             continue
         if math.dist(here, frames[0][1]) < 1e-12:
-            order, matched = essai, True
+            order, matched = trial, True
             break
 
     out = []

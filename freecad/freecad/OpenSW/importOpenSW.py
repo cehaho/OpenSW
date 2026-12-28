@@ -1,7 +1,7 @@
-"""The module FreeCAD calls for a SolidWorks or Parasolid file (see ``Init.py``).
+"""The module FreeCAD calls for a SolidWorks or Parasolid file (see ``init.py``).
 
 ``open`` and ``insert`` are the two entry points FreeCAD's import system
-expects; everything else lives in :mod:`opensw_fc`.
+expects; the work is in :mod:`.importer`.
 """
 
 import os
@@ -14,12 +14,16 @@ def open(filename):  # the name FreeCAD looks for
     stem = os.path.splitext(os.path.basename(filename))[0]
     doc = FreeCAD.newDocument(_identifier(stem))
     doc.Label = stem
-    return insert(filename, doc.Name)
+    try:
+        return insert(filename, doc.Name)
+    except Exception:
+        FreeCAD.closeDocument(doc.Name)  # do not leave it open, empty
+        raise
 
 
 def insert(filename, docname):
     """File > Import: into the document *docname* (created if missing)."""
-    from opensw_fc import importer
+    from . import importer
 
     try:
         doc = FreeCAD.getDocument(docname)

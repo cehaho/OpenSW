@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import math
 
-import Part
-
 import FreeCAD
+import Part
 from FreeCAD import Vector
 
 from .importer import group, paint, say, warn
@@ -56,13 +55,13 @@ def _shape(el, dx):
         if el.r <= 1e-7:
             return None
         centre, up = Vector(el.cx + dx, el.cy, 0), Vector(0, 0, 1)
-        if el.cercle:
+        if el.circle:
             return Part.makeCircle(el.r, centre, up)
         a0, a1 = math.degrees(el.a0), math.degrees(el.a1)
         while a1 <= a0:
             a1 += 360.0
         return Part.makeCircle(el.r, centre, up, a0, a1)
-    if isinstance(el, reader.Polygone):
+    if isinstance(el, reader.Polygon):
         wire = _polygon(el.points, dx, closed=True)
         if wire is None:
             return None
@@ -91,17 +90,17 @@ def _text(doc, folder, el, dx):
     """A text at its baseline, turned as the file turns it."""
     import Draft
 
-    lift = BASELINE * el.hauteur
+    lift = BASELINE * el.height
     base = Vector(el.x + dx - lift * math.sin(el.angle),
                   el.y + lift * math.cos(el.angle), 0)
     place = FreeCAD.Placement(
         base, FreeCAD.Rotation(Vector(0, 0, 1), math.degrees(el.angle)))
-    obj = Draft.make_text(el.texte.split("\n"), placement=place)
-    obj.Label = el.texte.replace("\n", " ")[:60] or el.nom
+    obj = Draft.make_text(el.text.split("\n"), placement=place)
+    obj.Label = el.text.replace("\n", " ")[:60] or el.name
     if FreeCAD.GuiUp and obj.ViewObject is not None:
         view = obj.ViewObject
-        for name, value in (("FontSize", el.hauteur), ("TextColor", _rgb(el.couleur)),
-                            ("FontName", el.police)):
+        for name, value in (("FontSize", el.height), ("TextColor", _rgb(el.colour)),
+                            ("FontName", el.font)):
             if value:
                 try:
                     setattr(view, name, value)
@@ -111,36 +110,48 @@ def _text(doc, folder, el, dx):
 
 
 def load(path, doc) -> None:
-    dessin = reader.read_drawing(path)
+    drawing = reader.read_drawing(path)
+    # Draft makes its texts in the active document, which a script importing
+    # into another one has not changed.
+    active = FreeCAD.ActiveDocument
+    FreeCAD.setActiveDocument(doc.Name)
+    try:
+        _build(drawing, doc)
+    finally:
+        if active is not None:
+            FreeCAD.setActiveDocument(active.Name)
+
+
+def _build(drawing, doc) -> None:
     dx = 0.0
-    for feuille in dessin.feuilles:
-        folder = group(doc, feuille.nom or "Sheet")
-        w, h = feuille.largeur, feuille.hauteur
+    for sheet in drawing.sheets:
+        folder = group(doc, sheet.name or "Sheet")
+        w, h = sheet.width, sheet.height
         border = _polygon([(0, 0), (w, 0), (w, h), (0, h)], dx, closed=True)
         if border is not None:
             _feature(doc, folder, "Paper", [border], PAPER, 1.0)
 
         by_colour: dict[str | None, list] = {}
         texts, skipped = [], 0
-        for el in feuille.elements:
-            if isinstance(el, reader.Texte):
+        for el in sheet.elements:
+            if isinstance(el, reader.Text):
                 texts.append(el)
                 continue
             shape = _shape(el, dx)
             if shape is None:
-                skipped += not isinstance(el, (reader.Segment, reader.Arc, reader.Polygone))
+                skipped += not isinstance(el, (reader.Segment, reader.Arc, reader.Polygon))
                 continue
-            by_colour.setdefault(el.couleur, []).append(shape)
+            by_colour.setdefault(el.colour, []).append(shape)
         for colour, shapes in by_colour.items():
             _feature(doc, folder, "Sheet" if colour is None else f"Sheet {colour}",
                      shapes, _rgb(colour))
 
         shaded = 0
-        for vue in feuille.vues:
-            shapes = [s for s in (_polygon(a.points, dx) for a in vue.aretes) if s is not None]
+        for view in sheet.views:
+            shapes = [s for s in (_polygon(a.points, dx) for a in view.edges) if s is not None]
             if shapes:
-                _feature(doc, folder, vue.nom, shapes, (0.0, 0.0, 0.0))
-            shaded += bool(vue.ombree)
+                _feature(doc, folder, view.name, shapes, (0.0, 0.0, 0.0))
+            shaded += bool(view.shaded)
 
         if texts:
             notes = group(doc, "Texts", folder)
@@ -148,14 +159,14 @@ def load(path, doc) -> None:
                 try:
                     _text(doc, notes, el, dx)
                 except Exception as failure:
-                    warn(f"text {el.nom} not placed — {type(failure).__name__}: {failure}")
+                    warn(f"text {el.name} not placed — {type(failure).__name__}: {failure}")
 
-        say(f"sheet {feuille.nom}: {len(feuille.elements)} elements, "
-            f"{len(feuille.vues)} view(s), {len(texts)} text(s)")
+        say(f"sheet {sheet.name}: {len(sheet.elements)} elements, "
+            f"{len(sheet.views)} view(s), {len(texts)} text(s)")
         if skipped:
-            warn(f"sheet {feuille.nom}: {skipped} picture(s) not drawn")
+            warn(f"sheet {sheet.name}: {skipped} picture(s) not drawn")
         if shaded:
-            warn(f"sheet {feuille.nom}: {shaded} shaded view(s) drawn by their edges only")
+            warn(f"sheet {sheet.name}: {shaded} shaded view(s) drawn by their edges only")
         dx += w + GAP
-    for motif, n in dessin.non_lus.items():
-        warn(f"not shown: {motif} — {n}")
+    for reason, n in drawing.unread.items():
+        warn(f"not shown: {reason} — {n}")

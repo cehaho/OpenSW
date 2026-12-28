@@ -34,8 +34,8 @@ for nom in ("webbrowser", "signal", "http.server", "socketserver"):
 `);
     try {
       await py.loadPackage("micropip");
-      await py.pyimport("micropip").install("olefile");   // pre-2015 .SLDPRT files
-    } catch (_) { /* recent files do not need it */ }
+      await py.pyimport("micropip").install(["defusedxml", "olefile"]);
+    } catch (_) { /* the reader names the module a file needs and does not find */ }
     const nav = py.pyimport("navigateur");
     dire(`Python ${py.runPython("import sys; sys.version.split()[0]")} (Pyodide ` +
          `${py.version}) loaded in the browser in ` +

@@ -147,7 +147,7 @@ def lancer(route: str, nom: str, data: bytes, dire: Callable[[str], None],
     ``{"fichier", "resultat", "vue", "plan", "etiquete", "faces", "fiche",
     "esquisses", "pmi"}``; for a part, ``esquisses`` holds its sketches as strokes
     (:func:`sldprt.sketch_view.strokes`, mm in the model) and ``pmi`` its
-    DimXpert annotations (:func:`sldprt.dimxpert.pmi_en_vue`).
+    DimXpert annotations (:func:`sldprt.dimxpert.pmi_for_view`).
     """
     if hasattr(data, "to_bytes"):  # a Uint8Array from JavaScript
         data = data.to_bytes()
