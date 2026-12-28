@@ -93,7 +93,7 @@ def _text(prop) -> str:
 
 def properties(root) -> list[dict]:
     """The named properties of a ``custom.xml`` or ``Config-N-Properties.xml``,
-    in file order: ``{nom, valeur, type, expression}``."""
+    in file order: ``{name, value, type, expression}``."""
     if root is None:
         return []
     out, expressions = [], {}

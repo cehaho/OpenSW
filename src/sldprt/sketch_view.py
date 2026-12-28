@@ -3,7 +3,7 @@
     from sldprt.sketch_view import read, strokes, write_step
 
     reading = read("part.SLDPRT")
-    strokes(reading)                    # [{nom, 3d, fonction, trait, construction}]
+    strokes(reading)                    # [{name, 3d, feature, line, construction}]
     write_step(reading, "part.sketches.step", "part — sketches")
 
 Everything runs in the page's process, in pure Python, under Pyodide too (no
@@ -11,7 +11,7 @@ OpenCASCADE, no subprocess). The tree nodes, their type (MFC class, ``KeyWords``
 sketches (:mod:`sldprt.sketches`, :mod:`sldprt.sketch_curves` for a planar
 sketch, :mod:`sldprt.sketches3d` for a 3D sketch), the folder ends and the
 hierarchy: an absorbed sketch is the child of its feature, a shared-sketch
-instance (« 3DSketch11<3> ») takes its original's geometry
+instance (``3DSketch11<3>``) takes its original's geometry
 (:mod:`sldprt.instances`). Each sketch is placed by its ``model_to_sketch``
 frame. For the view, ellipses and splines become polylines within
 :data:`SAG`; the STEP writes them exactly.
@@ -274,18 +274,26 @@ def sketches(nodes: list[dict]) -> list[dict]:
     ``feature`` and ``segments``."""
     out, seen, spatial = [], set(), set()
 
-    def types(items):
+    # A node may be the child of several others: each is visited once, or a
+    # few nested ones would take forever.
+    def types(items, visited):
         for n in items:
+            if id(n) in visited:
+                continue
+            visited.add(id(n))
             if n.get("type") == SPATIAL:
                 spatial.add(n["name"])
-            types(n.get("children") or [])
+            types(n.get("children") or [], visited)
 
-    def walk(items, parent=None):
+    def walk(items, visited, parent=None):
         for n in items:
+            if id(n) in visited:
+                continue
+            visited.add(id(n))
             sk = n.get("sketch")
             if sk and n["name"] not in seen and sk.get("segments"):
                 seen.add(n["name"])
-                # An instance (« 3DSketch11<3> ») has its original's geometry.
+                # An instance (``3DSketch11<3>``) has its original's geometry.
                 out.append({"name": n["name"], "3d": n["name"].split("<", 1)[0] in spatial,
                             "frame": sk.get("model_to_sketch"),
                             # The feature that absorbs it, or None: a free sketch.
@@ -293,10 +301,10 @@ def sketches(nodes: list[dict]) -> list[dict]:
                             "segments": [s for s in sk["segments"]
                                          if s.get("type") in (0, 1, 2, 3)]})
             folder = str(n.get("type") or "").endswith("Folder")
-            walk(n.get("children") or [], parent if folder or sk else n["name"])
+            walk(n.get("children") or [], visited, parent if folder or sk else n["name"])
 
-    types(nodes)
-    walk(nodes)
+    types(nodes, set())
+    walk(nodes, set())
     return [e for e in out if e["segments"]]
 
 
@@ -572,8 +580,13 @@ def _unread(container, nodes: list[dict], found: list[dict]) -> dict[str, str]:
     read_names = {e["name"] for e in found}
     failed: dict[str, str] = {}
 
+    visited: set[int] = set()
+
     def walk(items):
         for n in items:
+            if id(n) in visited:
+                continue
+            visited.add(id(n))
             if n.get("unread"):
                 failed[n["name"]] = n["unread"]
             walk(n.get("children") or [])

@@ -55,7 +55,7 @@ left out: bodies, configurations, sketches, curves.
 Addon Manager, or by hand: copy this folder into FreeCAD's `Mod` directory
 and restart FreeCAD. FreeCAD 1.0 or later.
 
-Version 0.2.1 was tested on Linux with FreeCAD **26.3**, 1.1.3 and 1.0.0
+Version 0.2.2 was tested on Linux with FreeCAD **26.3**, 1.1.3 and 1.0.0
 (conda-forge builds), with and without the window: the bodies, volumes and
 bounding boxes of the test files are those SolidWorks exports. On Windows,
 version 0.2.0 was tried with 26.3. It has not been tested on macOS.
@@ -74,7 +74,8 @@ geometry are built directly as FreeCAD objects. Nothing is sent anywhere:
 everything runs in your FreeCAD.
 
 A file is read with limits: one that unpacks to more than 256 MB in one
-stream, or 1 GB in all, is refused with a message.
+stream, or 1 GB in all, is refused with a message, and so is an assembly of more
+than 100,000 components.
 
 ## Report a problem
 

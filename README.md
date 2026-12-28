@@ -213,7 +213,8 @@ volume and bounding box are compared with the STEP files SolidWorks exports
 from the same parts. Both run on GitHub at every push.
 
 A file is refused, with a message, when one of its streams unpacks to more
-than 256 MB or all of them to more than 1 GB.
+than 256 MB or all of them to more than 1 GB, or when an assembly has more than
+100,000 components.
 
 ## Parasolid schemas
 

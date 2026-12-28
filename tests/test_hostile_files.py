@@ -11,9 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 import samples
-from samples import FILES, block, streams, write
+from samples import FILES, block, nested, streams, write
 
-from sldprt import carve, container, xml
+from sldprt import carve, container, sketch_view, xml
+from sldprt.assembly import AssemblyError, read_assembly
 from sldprt.container import ContainerError, open_container
 from sldprt.load import load_model
 from sldprt.properties import read_properties
@@ -66,6 +67,24 @@ class Hostile(unittest.TestCase):
         write(self.path, streams("cube.SLDPRT") | {"swXmlContents/Features": bomb})
         with self.assertRaisesRegex(ContainerError, "document type or entities"):
             load_model(self.path)
+
+    def test_a_small_assembly_that_unfolds_into_billions_of_parts(self):
+        self.assertEqual(len(read_assembly(nested(self.path, 5)).components), 32)
+        for levels in (30, 90):
+            with self.assertRaisesRegex(AssemblyError, "more than 100000 components"):
+                read_assembly(nested(self.path, levels))
+        self.assertLess(self.path.stat().st_size, 10_000)
+
+    def test_an_assembly_that_contains_itself(self):
+        with self.assertRaisesRegex(AssemblyError, "nested more than 100 deep"):
+            read_assembly(nested(self.path, 3, loop=True))
+
+    def test_a_feature_tree_that_unfolds_into_billions_of_nodes(self):
+        node = {"name": "Sketch1", "type": sketch_view.SKETCH_TYPE, "children": [],
+                "sketch": {"model_to_sketch": None, "segments": [{"type": 0}]}}
+        for i in range(60):
+            node = {"name": f"n{i}", "type": "Boss", "children": [node, node]}
+        self.assertEqual([s["name"] for s in sketch_view.sketches([node])], ["Sketch1"])
 
     def test_a_missing_module_is_named(self):
         with mock.patch.dict(sys.modules, {"defusedxml": None}), \

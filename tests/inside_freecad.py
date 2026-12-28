@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.environ["OPENSW_TESTS"])))
 
 import FreeCAD
+import Part
 from samples import FILES, assembly, two_shapes
 
 #: File: bodies, volume (mm³), box (mm).
@@ -123,14 +124,49 @@ class Documents(Case):
         self.assertEqual(FreeCAD.ActiveDocument.Name, other.Name)
 
 
+class Splitting(Case):
+    def test_each_solid_of_a_compound_becomes_an_object(self):
+        from freecad.OpenSW import part
+
+        red, blue = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+        doc = FreeCAD.newDocument("Split")
+        whole = doc.addObject("Part::Feature", "Whole")
+        whole.Shape = Part.makeCompound([Part.makeBox(1, 1, 1), Part.makeBox(2, 2, 2)])
+        doc.recompute()
+        if FreeCAD.GuiUp:
+            whole.ViewObject.DiffuseColor = [red] * 6 + [red] + [blue] * 5
+        bodies = part.split(doc, [whole])
+        self.assertEqual([round(b.Shape.Volume, 6) for b in bodies], [1, 8])
+        self.assertIsNone(doc.getObject("Whole"))
+        if FreeCAD.GuiUp:
+            self.assertEqual(set(colours(bodies[0])), {red})
+            self.assertEqual(colours(bodies[1]), [red] + [blue] * 5)
+
+
+@unittest.skipUnless(FreeCAD.GuiUp, "colours live in the window")
+class Window(Case):
+    def test_face_colours(self):
+        # As painted in SolidWorks: one face red, the others blue.
+        for name, count in (("cube.SLDPRT", 1), ("cube.x_t", 1), ("two_cubes.SLDASM", 2)):
+            with self.subTest(name):
+                doc = self.open(FILES / name)
+                shown = [colours(o) for o in doc.Objects
+                         if o.TypeId == "Part::Feature" and o.Shape.Solids]
+                self.assertEqual(shown, [[(1, 0, 0)] + [(0, 0, 1)] * 5] * count)
+
+
+def colours(obj) -> list[tuple]:
+    return [tuple(round(v, 2) for v in c[:3]) for c in obj.ViewObject.DiffuseColor]
+
+
 def main() -> None:
     result = "crashed"
     try:
         suite = unittest.TestSuite(
             unittest.defaultTestLoader.loadTestsFromTestCase(c)
-            for c in (Geometry, Configurations, Documents))
+            for c in (Geometry, Configurations, Documents, Splitting, Window))
         with Path(os.environ["OPENSW_REPORT"]).open("w", encoding="utf-8") as report:
-            print("FreeCAD", ".".join(FreeCAD.Version()[:3]), "- Python",
+            print("Window" if FreeCAD.GuiUp else "No window", "- FreeCAD", ".".join(FreeCAD.Version()[:3]), "- Python",
                   sys.version.split()[0], file=report)
             ran = unittest.TextTestRunner(stream=report, verbosity=2).run(suite)
         result = "passed" if ran.wasSuccessful() else "failed"
