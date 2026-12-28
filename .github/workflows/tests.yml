@@ -31,9 +31,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install FreeCAD ${{ matrix.freecad }} from conda-forge
-        run: >
-          "$CONDA/bin/conda" create --quiet --yes --prefix "$RUNNER_TEMP/freecad"
-          --override-channels --channel conda-forge
-          "freecad=${{ matrix.freecad }}" olefile defusedxml
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: freecad
+          condarc: |
+            channels: [conda-forge]
+          create-args: freecad=${{ matrix.freecad }} olefile defusedxml
       - name: Open the sample files in it
-        run: python3 tests/run_in_freecad.py "$RUNNER_TEMP/freecad/bin/freecadcmd"
+        run: python3 tests/run_in_freecad.py "$MAMBA_ROOT_PREFIX/envs/freecad/bin/freecadcmd"
