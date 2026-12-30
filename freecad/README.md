@@ -79,9 +79,13 @@ than 100,000 components.
 
 ## Report a problem
 
-In the source project, [OpenSW](https://github.com/cehaho/OpenSW/issues):
-this repository is built from it (`python tools/freecad_addon.py` there), so
-fixes to the reader and to the importer both go there, and so do its tests.
+For anything that happens in FreeCAD, open an issue
+[here, in OpenSW-FreeCAD](https://github.com/cehaho/OpenSW-FreeCAD/issues).
+For the web page or the command line, open it in
+[OpenSW](https://github.com/cehaho/OpenSW/issues).
+
+Code changes go to OpenSW: this repository is built from it
+(`python tools/freecad_addon.py` there), and its tests are there too.
 
 ## Security
 

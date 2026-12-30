@@ -7,7 +7,7 @@
   <maintainer email="info@cehaho.com">cehaho</maintainer>
   <license file="LICENSE">AGPL-3.0-only</license>
   <url type="repository" branch="main">https://github.com/cehaho/OpenSW-FreeCAD</url>
-  <url type="bugtracker">https://github.com/cehaho/OpenSW/issues</url>
+  <url type="bugtracker">https://github.com/cehaho/OpenSW-FreeCAD/issues</url>
   <url type="readme">https://raw.githubusercontent.com/cehaho/OpenSW-FreeCAD/main/README.md</url>
   <icon>icon.svg</icon>
 
