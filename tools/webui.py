@@ -765,6 +765,7 @@ def _pmi_dans_la_vue(job: Job, vue: dict) -> None:
 HTML = r"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>openSW: SLDPRT to Parasolid and STEP, SLDDRW on screen</title>
 <style>
   /* The author's « VSS » v7 design system tokens, the ones openPDF3D uses:
@@ -1165,6 +1166,44 @@ HTML = r"""<!doctype html>
     body { padding: var(--s5) var(--s4) 48px; }
     #vue, #plan { height: 380px; }
   }
+  /* A phone, upright or on its side: what is shown takes most of the
+     screen, and nothing is wider than it. */
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    body { padding-inline: var(--s2); }
+    #bandeau { margin-inline: calc(-1 * var(--s2)); }
+    .carte { padding: var(--s2); margin-bottom: var(--s2); }
+    #depot-ligne #depot { flex: 1 1 100%; max-width: none; order: 1; }
+    #ruban { order: 2; flex: 1 1 100%; scroll-margin-top: var(--s2); }
+    /* The groups wrap: no rule between them. */
+    #ruban .ruban-groupe { border: 0; padding-inline: 0 var(--s4); }
+    #plan-recadrer { display: none; }  /* the ribbon has it */
+    #vue, #plan { height: max(260px, 68vh); height: max(260px, 68svh); }
+    /* The status line first, on its own row, then its buttons. */
+    #vue-info, #plan-info { flex: 1 1 100%; }
+    .vue-barre input { flex: 1 1 90px; width: 90px; min-width: 0; }
+    /* Full page: the view's own buttons only, clear of the view cube. */
+    body.pleine-page #ruban { padding: var(--s1); }
+    body.pleine-page #ruban-fichier, body.pleine-page .ruban-titre { display: none; }
+    body.pleine-page #ruban .ruban-groupe { border: 0; padding: 0 var(--s1); }
+    .carte.pleine-page { padding: var(--s2); }
+    .fiche-defile { max-height: 60vh; }
+  }
+  @media (pointer: coarse) and (max-height: 500px) {
+    #vue-info, #plan-info { flex: 1 1 200px; }
+    .vue-barre input { flex: 0 1 130px; }
+  }
+  /* Fingers need larger targets than a mouse. Fields at 16 px: below
+     that, iOS zooms the page when one takes the focus. */
+  @media (pointer: coarse) {
+    body { font-size: 14px; }
+    button, .action, .onglets button, .ruban-ligne button,
+    .ruban-ligne .interrupteur, #ruban .action, #exemples button { height: 40px; font-size: 13px; }
+    .langues button { height: 34px; min-width: 42px; }
+    .ruban-ligne .icone-r, .ruban-ligne .interrupteur.icone-r, .icone { width: 40px; height: 40px; }
+    .vue-barre input { height: 40px; font-size: 16px; }
+    #fiche-export a { padding: 8px 14px; font-size: 13px; }
+    .fiche-bloc > summary { padding: 10px 0; }
+  }
 </style>
 <!-- The banner, at the top on a red background: the promise that the file
      stays in the browser (published page only), then the examples. -->
@@ -1412,6 +1451,15 @@ const TEXTES = {
     fermer: "Fermer",
     plusieurs: "Plusieurs fichiers : déposez un assemblage (.SLDASM) avec ses pièces, ou une mise en plan (.SLDDRW) avec ses assemblages.",
     corps: "corps",
+    // On a touch screen, in place of the same names without the suffix.
+    "depot-tactile": "Choisir un fichier", "depot-ou-tactile": "",
+    "aide-vue-tactile": "Toucher : choisir une face et lire son nom. Un doigt " +
+      ": tourner · deux doigts : zoomer et déplacer.",
+    "aide-plan-tactile": "Touchez un trait pour lire son nom. Un doigt : déplacer · deux doigts : zoomer.",
+    "vue-prête-tactile": (f, c) => `${f} faces, ${c} corps. Touchez une face pour lire son nom.`,
+    "feuille-info-tactile": (n, e, v) =>
+      `${n} : ${e} éléments, ${v} vue(s). Touchez un trait pour lire son nom.`,
+    "aucun-trait-tactile": "Aucun trait sous le doigt.",
     genres: { line: "segment", circle: "cercle", path: "arc", polygon: "polygone",
               polyline: "arête", text: "texte" },
   },
@@ -1496,6 +1544,15 @@ const TEXTES = {
     fermer: "Close",
     plusieurs: "Several files: drop an assembly (.SLDASM) together with its parts, or a drawing (.SLDDRW) with its assemblies.",
     corps: "body",
+    // On a touch screen, in place of the same names without the suffix.
+    "depot-tactile": "Choose a file", "depot-ou-tactile": "",
+    "aide-vue-tactile": "Tap: select a face and read its name. One finger: " +
+      "rotate · two fingers: zoom and pan.",
+    "aide-plan-tactile": "Tap a line to read its name. One finger: pan · two fingers: zoom.",
+    "vue-prête-tactile": (f, c) => `${f} faces, ${c} ${c > 1 ? "bodies" : "body"}. Tap a face to read its name.`,
+    "feuille-info-tactile": (n, e, v) =>
+      `${n}: ${e} elements, ${v} view(s). Tap a line to read its name.`,
+    "aucun-trait-tactile": "No line under the finger.",
     genres: { line: "segment", circle: "circle", path: "arc", polygon: "polygon",
               polyline: "edge", text: "text" },
   },
@@ -1580,6 +1637,15 @@ const TEXTES = {
     fermer: "Cerrar",
     plusieurs: "Varios archivos: suelte un ensamblaje (.SLDASM) con sus piezas, o un dibujo (.SLDDRW) con sus ensamblajes.",
     corps: "cuerpo",
+    // On a touch screen, in place of the same names without the suffix.
+    "depot-tactile": "Elegir un archivo", "depot-ou-tactile": "",
+    "aide-vue-tactile": "Tocar: seleccionar una cara y leer su nombre. " +
+      "Un dedo: girar · dos dedos: zoom y desplazar.",
+    "aide-plan-tactile": "Toque una línea para leer su nombre. Un dedo: desplazar · dos dedos: zoom.",
+    "vue-prête-tactile": (f, c) => `${f} caras, ${c} ${c > 1 ? "cuerpos" : "cuerpo"}. Toque una cara para leer su nombre.`,
+    "feuille-info-tactile": (n, e, v) =>
+      `${n}: ${e} elementos, ${v} vista(s). Toque una línea para leer su nombre.`,
+    "aucun-trait-tactile": "Ninguna línea bajo el dedo.",
     genres: { line: "segmento", circle: "círculo", path: "arco", polygon: "polígono",
               polyline: "arista", text: "texto" },
   },
@@ -1659,6 +1725,14 @@ const TEXTES = {
     fermer: "关闭",
     plusieurs: "多个文件：拖放一个装配体（.SLDASM）及其零件，或一个工程图（.SLDDRW）及其装配体。",
     corps: "实体",
+    // On a touch screen, in place of the same names without the suffix.
+    "depot-tactile": "选择文件", "depot-ou-tactile": "",
+    "aide-vue-tactile": "点按：选择一个面并读取其名称。单指：旋转 · 双指：缩放和平移。",
+    "aide-plan-tactile": "点按线条以读取其名称。单指：平移 · 双指：缩放。",
+    "vue-prête-tactile": (f, c) => `${f} 个面，${c} 个实体。点按一个面以读取其名称。`,
+    "feuille-info-tactile": (n, e, v) =>
+      `${n}：${e} 个元素，${v} 个视图。点按线条以读取其名称。`,
+    "aucun-trait-tactile": "手指下没有线条。",
     genres: { line: "线段", circle: "圆", path: "圆弧", polygon: "多边形",
               polyline: "边线", text: "文字" },
   },
@@ -1740,6 +1814,15 @@ const TEXTES = {
     fermer: "बंद करें",
     plusieurs: "कई फ़ाइलें: एक असेंबली (.SLDASM) उसके पार्ट के साथ, या एक ड्रॉइंग (.SLDDRW) उसकी असेंबली के साथ छोड़ें।",
     corps: "ठोस",
+    // On a touch screen, in place of the same names without the suffix.
+    "depot-tactile": "फ़ाइल चुनें", "depot-ou-tactile": "",
+    "aide-vue-tactile": "टैप: एक सतह चुनें और उसका नाम पढ़ें। एक उंगली: " +
+      "घुमाएँ · दो उंगलियाँ: ज़ूम करें और खिसकाएँ।",
+    "aide-plan-tactile": "रेखा का नाम पढ़ने के लिए उस पर टैप करें। एक उंगली: खिसकाएँ · दो उंगलियाँ: ज़ूम।",
+    "vue-prête-tactile": (f, c) => `${f} सतहें, ${c} ठोस। किसी सतह का नाम पढ़ने के लिए उस पर टैप करें।`,
+    "feuille-info-tactile": (n, e, v) =>
+      `${n}: ${e} तत्व, ${v} दृश्य। रेखा का नाम पढ़ने के लिए उस पर टैप करें।`,
+    "aucun-trait-tactile": "उंगली के नीचे कोई रेखा नहीं।",
     genres: { line: "रेखाखंड", circle: "वृत्त", path: "चाप", polygon: "बहुभुज",
               polyline: "किनारा", text: "पाठ" },
   },
@@ -1820,6 +1903,15 @@ const TEXTES = {
     fermer: "إغلاق",
     plusieurs: "عدة ملفات: أفلت تجميعة (.SLDASM) مع قطعها، أو رسمًا (.SLDDRW) مع تجميعاته.",
     corps: "مجسم",
+    // On a touch screen, in place of the same names without the suffix.
+    "depot-tactile": "اختر ملفًا", "depot-ou-tactile": "",
+    "aide-vue-tactile": "المس: اختر وجهًا واقرأ اسمه. إصبع واحد: " +
+      "تدوير · إصبعان: تكبير وتحريك.",
+    "aide-plan-tactile": "المس خطًا لقراءة اسمه. إصبع واحد: تحريك · إصبعان: تكبير.",
+    "vue-prête-tactile": (f, c) => `${f} وجهًا، ${c} مجسم. المس وجهًا لقراءة اسمه.`,
+    "feuille-info-tactile": (n, e, v) =>
+      `${n}: ${e} عنصرًا، ${v} منظور. المس خطًا لقراءة اسمه.`,
+    "aucun-trait-tactile": "لا يوجد خط تحت الإصبع.",
     genres: { line: "قطعة مستقيمة", circle: "دائرة", path: "قوس", polygon: "مضلع",
               polyline: "حافة", text: "نص" },
   },
@@ -1832,8 +1924,25 @@ if (!TEXTES[LANGUE]) {
   LANGUE = TEXTES[nav] ? nav : "en";
 }
 
+// Fingers instead of a mouse: some texts have a "-tactile" version, which
+// speaks of gestures.
+const ÉCRAN_TACTILE = matchMedia("(pointer: coarse)");
+
+// What was just opened, brought up on a small screen: the ribbon at the
+// top, the view below it.
+function amener() {
+  if (matchMedia("(max-width: 760px), (pointer: coarse) and (max-height: 500px)").matches)
+    $("ruban").scrollIntoView({ block: "start" });
+}
+
+// Phones filter by file type, not by extension: they know .zip but not
+// .SLDPRT, and would grey out the parts. Let them offer every file.
+if (ÉCRAN_TACTILE.matches)
+  for (const id of ["fichier", "pieces-asm"]) $(id).removeAttribute("accept");
+
 function t(clé, ...args) {
-  const v = TEXTES[LANGUE][clé] ?? TEXTES.en[clé] ?? TEXTES.fr[clé];
+  const v = (ÉCRAN_TACTILE.matches ? TEXTES[LANGUE][clé + "-tactile"] : null) ??
+            TEXTES[LANGUE][clé] ?? TEXTES.en[clé] ?? TEXTES.fr[clé];
   return typeof v === "function" ? v(...args) : v;
 }
 
@@ -2138,6 +2247,7 @@ async function exporter(route) {
   }
   $("charge").hidden = true;
   actifs(true);
+  if (!enPlus && !$("ruban-orienter").hidden) amener();
 }
 
 // ---------------------------------------------------------------- properties
@@ -2733,7 +2843,7 @@ function préparerEsquisses(gl, esq) {
 // A sketch's stroke ranges: [first, count] in vertices.
 function plages(e) { return [e.trait, e.construction].filter(([, n]) => n); }
 
-// The sketch with a stroke within 6 px of the click, or -1.
+// The sketch with a stroke within 6 px of the click (14 of a finger), or -1.
 function esquisseSous(c, ev) {
   if (!V.esq || !$("vue-esq").checked) return -1;
   const r = c.getBoundingClientRect();
@@ -2745,7 +2855,7 @@ function esquisseSous(c, ev) {
     return [((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) / 2 * r.width,
             (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) / 2 * r.height];
   };
-  let meilleure = -1, d2min = 36;
+  let meilleure = -1, d2min = ev.pointerType === "touch" ? 196 : 36;
   V.esq.liste.forEach((e, i) => {
     for (const [début, n] of plages(e)) {
       for (let k = début; k + 1 < début + n; k += 2) {
@@ -3086,12 +3196,71 @@ function déplacer(dx, dy) {
   redessiner();
 }
 
+// Two fingers on a touch screen. Each method takes the matching pointer
+// event and says whether the gesture is a two-finger one, until the last
+// finger leaves. *geste* gets the zoom factor (below 1: closer), the point
+// between the fingers and how far it moved.
+function pincement(geste) {
+  const doigts = new Map();
+  let pris = false;
+  return {
+    poser(e) {
+      if (e.pointerType !== "touch") return false;
+      if (e.isPrimary) { doigts.clear(); pris = false; }
+      doigts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (doigts.size > 1) pris = true;
+      return pris;
+    },
+    bouger(e) {
+      const avant = doigts.get(e.pointerId);
+      if (!avant) return false;
+      const ici = [e.clientX, e.clientY];
+      doigts.set(e.pointerId, ici);
+      if (doigts.size === 2) {
+        const autre = [...doigts].find(([id]) => id !== e.pointerId)[1];
+        const écart = (p) => Math.max(20, Math.hypot(p[0] - autre[0], p[1] - autre[1]));
+        geste(écart(avant) / écart(ici),
+              { clientX: (ici[0] + autre[0]) / 2, clientY: (ici[1] + autre[1]) / 2 },
+              (ici[0] - avant[0]) / 2, (ici[1] - avant[1]) / 2);
+      }
+      return pris;
+    },
+    lever(e) {
+      doigts.delete(e.pointerId);
+      const était = pris;
+      if (!doigts.size) pris = false;
+      return était;
+    },
+  };
+}
+
+// A click rather than a drag. A finger trembles more than a mouse: below
+// 10 px it moves nothing, and beyond it is a drag, even if it comes back.
+function parti(glisse, e) {
+  if (e.pointerType !== "touch") return true;
+  if (!glisse.parti && Math.hypot(e.clientX - glisse.x0, e.clientY - glisse.y0) >= 10) {
+    glisse.parti = true;
+    glisse.x = e.clientX; glisse.y = e.clientY;
+  }
+  return glisse.parti;
+}
+function estClic(glisse, e) {
+  return e.pointerType === "touch" ? !glisse.parti
+    : Math.hypot(e.clientX - glisse.x0, e.clientY - glisse.y0) < 4;
+}
+
 // SolidWorks mouse: middle button rotates, with Ctrl pans, with Shift zooms,
 // with Alt rolls in the screen plane; middle double-click fits. The wheel
 // zooms towards the cursor (backwards to enlarge). Left click selects a face.
 // Without a middle button (touchpad), left drag rotates and right drag pans.
+// On a touch screen, one finger rotates, two zoom and pan, a tap selects.
 function brancher(c) {
   let glisse = null, milieu = 0;
+  const auPoint = (f, e) => {
+    const r = c.getBoundingClientRect();
+    zoomer(f, (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
+  };
+  const deux = pincement((f, milieu, dx, dy) => { déplacer(dx, dy); auPoint(f, milieu); });
   c.tabIndex = 0;
   c.addEventListener("contextmenu", (e) => e.preventDefault());
   // Prevent middle-click autoscroll.
@@ -3099,6 +3268,7 @@ function brancher(c) {
   c.addEventListener("pointerdown", (e) => {
     c.focus();
     c.setPointerCapture(e.pointerId);
+    if (deux.poser(e)) { glisse = null; return; }
     if (e.button === 1) {
       e.preventDefault();  // no browser autoscroll
       const t = performance.now();
@@ -3113,7 +3283,9 @@ function brancher(c) {
     V.survol = -1;
   });
   c.addEventListener("pointermove", (e) => {
-    if (!glisse) { survoler(c, e); return; }
+    if (deux.bouger(e)) return;
+    if (!glisse) { if (e.pointerType !== "touch") survoler(c, e); return; }
+    if (!parti(glisse, e)) return;
     const dx = e.clientX - glisse.x, dy = e.clientY - glisse.y;
     glisse.x = e.clientX; glisse.y = e.clientY;
     if (glisse.mode === "déplacer") déplacer(dx, dy);
@@ -3125,9 +3297,10 @@ function brancher(c) {
       if (dy) tourner(droite, -dy * 0.008);
     }
   });
+  c.addEventListener("pointercancel", (e) => { deux.lever(e); glisse = null; });
   c.addEventListener("pointerup", (e) => {
-    if (glisse && glisse.bouton === 0 &&
-        Math.hypot(e.clientX - glisse.x0, e.clientY - glisse.y0) < 4) {
+    if (deux.lever(e)) return;
+    if (glisse && glisse.bouton === 0 && estClic(glisse, e)) {
       // A PMI frame under the click wins over everything behind it, a
       // sketch stroke over the face behind it.
       const a = pmiSous(c, e);
@@ -3143,9 +3316,7 @@ function brancher(c) {
   });
   c.addEventListener("wheel", (e) => {
     e.preventDefault();
-    const r = c.getBoundingClientRect();
-    zoomer(Math.exp(-e.deltaY * 0.0015),
-           (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
+    auPoint(Math.exp(-e.deltaY * 0.0015), e);
   }, { passive: false });
   // SolidWorks keyboard shortcuts, while the canvas has focus.
   c.addEventListener("keydown", (e) => {
@@ -3305,26 +3476,43 @@ function désigner(el) {
 
 function brancherPlan(zone) {
   let glisse = null;
+  const déplacerPlan = (dx, dy) => {
+    const r = zone.getBoundingClientRect();
+    const k = Math.max(P.vb.w / r.width, P.vb.h / r.height);
+    P.vb.x -= dx * k;
+    P.vb.y -= dy * k;
+    cadrer(P.vb);
+  };
+  const auPoint = (f, e) => {
+    const p = sousSouris(e);
+    cadrer({ x: p.x - (p.x - P.vb.x) * f, y: p.y - (p.y - P.vb.y) * f,
+             w: P.vb.w * f, h: P.vb.h * f });
+  };
+  const deux = pincement((f, milieu, dx, dy) => {
+    if (!P.vb) return;
+    déplacerPlan(dx, dy);
+    auPoint(f, milieu);
+  });
   zone.addEventListener("pointerdown", (e) => {
     zone.setPointerCapture(e.pointerId);
+    if (deux.poser(e)) { glisse = null; return; }
     glisse = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
   });
   zone.addEventListener("pointermove", (e) => {
-    if (!glisse || !P.vb) return;
-    const r = zone.getBoundingClientRect();
-    const k = Math.max(P.vb.w / r.width, P.vb.h / r.height);
-    P.vb.x -= (e.clientX - glisse.x) * k;
-    P.vb.y -= (e.clientY - glisse.y) * k;
+    if (deux.bouger(e) || !glisse || !P.vb || !parti(glisse, e)) return;
+    déplacerPlan(e.clientX - glisse.x, e.clientY - glisse.y);
     glisse.x = e.clientX; glisse.y = e.clientY;
-    cadrer(P.vb);
   });
+  zone.addEventListener("pointercancel", (e) => { deux.lever(e); glisse = null; });
   zone.addEventListener("pointerup", (e) => {
-    if (glisse && Math.hypot(e.clientX - glisse.x0, e.clientY - glisse.y0) < 4) {
+    if (deux.lever(e)) return;
+    if (glisse && estClic(glisse, e)) {
       // Thin lines are hard to hit: search a few pixels around the click.
       // Release pointer capture first, or elementFromPoint returns the zone.
       zone.releasePointerCapture(e.pointerId);
       let el = null;
-      for (let d = 0; d <= 4 && !el; d += 2)
+      const rayon = e.pointerType === "touch" ? 14 : 4;
+      for (let d = 0; d <= rayon && !el; d += 2)
         for (const [dx, dy] of [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d]]) {
           const t = document.elementFromPoint(e.clientX + dx, e.clientY + dy);
           el = t && t.closest ? t.closest("[data-nom]") : null;
@@ -3337,10 +3525,7 @@ function brancherPlan(zone) {
   zone.addEventListener("wheel", (e) => {
     e.preventDefault();
     if (!P.vb) return;
-    const f = Math.exp(e.deltaY * 0.0015);
-    const p = sousSouris(e);
-    cadrer({ x: p.x - (p.x - P.vb.x) * f, y: p.y - (p.y - P.vb.y) * f,
-             w: P.vb.w * f, h: P.vb.h * f });
+    auPoint(Math.exp(e.deltaY * 0.0015), e);
   }, { passive: false });
 }
 
