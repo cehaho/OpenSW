@@ -939,10 +939,17 @@ HTML = r"""<!doctype html>
   /* The banner, edge to edge, at the top: SolidWorks red, white text, the
      promise first, in bold, then the examples. */
   #bandeau { margin: calc(-1 * var(--s8)) calc(-1 * var(--s4)) var(--s5);
-             background: #c8201a; color: #fff; }
+             background: #c8201a; color: #fff; position: relative; }
   #bandeau:not(:has(p:not([hidden]))) { display: none; }
-  .bandeau-ligne { padding: 7px var(--s4); display: flex; flex-wrap: wrap;
+  /* Room on both sides for the cross, so that the text stays centred. */
+  .bandeau-ligne { padding: 7px 44px; display: flex; flex-wrap: wrap;
                    align-items: center; justify-content: center; gap: var(--s1) var(--s6); }
+  #bandeau-fermer { position: absolute; top: 5px; inset-inline-end: 6px;
+                    width: 30px; height: 30px; padding: 0; background: transparent;
+                    color: #fff; border-color: transparent; box-shadow: none; }
+  #bandeau-fermer:hover { background: rgba(255,255,255,.14); filter: none; }
+  #bandeau-fermer svg { width: 16px; height: 16px; fill: none; stroke: currentColor;
+                        stroke-width: 2; stroke-linecap: round; }
   #local { margin: 0; font-size: 12px; font-weight: 700; }
   #exemples button { background: transparent; color: #fff; box-shadow: none;
                      border: 1px solid rgba(255,255,255,.55); }
@@ -1171,6 +1178,7 @@ HTML = r"""<!doctype html>
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     body { padding-inline: var(--s2); }
     #bandeau { margin-inline: calc(-1 * var(--s2)); }
+    .bandeau-ligne { padding-inline: var(--s4) 48px; }
     .carte { padding: var(--s2); margin-bottom: var(--s2); }
     #depot-ligne #depot { flex: 1 1 100%; max-width: none; order: 1; }
     #ruban { order: 2; flex: 1 1 100%; scroll-margin-top: var(--s2); }
@@ -1198,6 +1206,7 @@ HTML = r"""<!doctype html>
     body { font-size: 14px; }
     button, .action, .onglets button, .ruban-ligne button,
     .ruban-ligne .interrupteur, #ruban .action, #exemples button { height: 40px; font-size: 13px; }
+    #bandeau-fermer { top: 2px; inset-inline-end: 2px; width: 44px; height: 44px; }
     .langues button { height: 34px; min-width: 42px; }
     .ruban-ligne .icone-r, .ruban-ligne .interrupteur.icone-r, .icone { width: 40px; height: 40px; }
     .vue-barre input { height: 40px; font-size: 16px; }
@@ -1222,7 +1231,10 @@ HTML = r"""<!doctype html>
       <button class="exemple" data-t="ex-plan" data-url="https://raw.githubusercontent.com/andyeske/How-to-CAD-Almost-Anything/f2bd87ed5b267ba4f962919ba3ab73641bfca5ad/Session%20Files/Session%206/2x4%20LEGO%20brick.SLDDRW"
               data-nom="2x4 LEGO brick.SLDDRW">LEGO drawing</button>
     </p>
-</div></div>
+</div>
+<button id="bandeau-fermer" data-t-title="fermer" title="Close" data-t-aria="fermer"
+        aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
 <main>
   <!-- Logo: the open box. Also used as the favicon (see below), so the page
        loads no file. -->
@@ -2103,6 +2115,13 @@ async function zipper(fichiers, nom) {
     .forEach(([a, v, l]) => (l === 4 ? fin.setUint32(a, v, true) : fin.setUint16(a, v, true)));
   return new File([...morceaux, ...central, fin], nom, { type: "application/zip" });
 }
+
+// The banner, once closed, stays closed on the next visits.
+try { $("bandeau").hidden = localStorage.getItem("opensw-bandeau") === "ferme"; } catch (e) { /* shown */ }
+$("bandeau-fermer").onclick = () => {
+  $("bandeau").hidden = true;
+  try { localStorage.setItem("opensw-bandeau", "ferme"); } catch (e) { /* until reload */ }
+};
 
 // An example is downloaded, then opened as if it had been dropped.
 document.querySelectorAll("button.exemple").forEach((b) => b.addEventListener("click", async () => {
